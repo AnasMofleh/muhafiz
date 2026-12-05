@@ -4,8 +4,8 @@ import { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { IslamicScreen, ScreenHeader } from '@/components/islamic/screen';
 import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
 import { Brand, Spacing } from '@/constants/theme';
 import { getIndex } from '@/data/quran';
 import { useColorScheme } from '@/hooks/use-color-scheme';
@@ -139,20 +139,9 @@ export default function OnboardingScreen() {
   ];
 
   return (
-    <ThemedView style={styles.root}>
+    <IslamicScreen>
       <SafeAreaView edges={['top', 'bottom']} style={styles.safe}>
-        <View style={styles.header}>
-          <Pressable
-            onPress={goBack}
-            style={[styles.iconBtn, { borderColor: theme.backgroundSelected }]}
-            accessibilityRole="button"
-            accessibilityLabel="Back"
-            testID="onboarding-back">
-            <Ionicons name="arrow-back" size={22} color={theme.text} />
-          </Pressable>
-          <ThemedText style={styles.headerTitle}>Create your plan</ThemedText>
-          <View style={styles.headerRight} />
-        </View>
+        <ScreenHeader title={t('onboarding.title')} onBack={goBack} backTestID="onboarding-back" />
 
         <View style={styles.progressRow}>
           {[1, 2, 3, 4].map((n) => (
@@ -616,23 +605,13 @@ export default function OnboardingScreen() {
           )}
         </View>
       </SafeAreaView>
-    </ThemedView>
+    </IslamicScreen>
   );
 }
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
   safe: { flex: 1 },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.three,
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.two,
-  },
-  iconBtn: { padding: Spacing.two, borderRadius: 999, borderWidth: 1 },
-  headerTitle: { flex: 1, textAlign: 'center', fontSize: 18, fontWeight: 700 },
-  headerRight: { width: 38 },
   progressRow: {
     flexDirection: 'row',
     gap: Spacing.one,

@@ -4,8 +4,8 @@ import { useCallback, useEffect, useState, type ComponentProps } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { IslamicScreen, ScreenHeader } from '@/components/islamic/screen';
 import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
 import { Brand, Spacing } from '@/constants/theme';
 import { getSurah } from '@/data/quran';
 import type { AyahRef } from '@/data/types';
@@ -609,24 +609,19 @@ export default function QuizScreen() {
   };
 
   const header = (
-    <View style={styles.header}>
-      <Pressable
-        onPress={() => router.back()}
-        style={[styles.iconBtn, { borderColor: theme.backgroundSelected }]}
-        accessibilityRole="button"
-        accessibilityLabel="Back"
-        testID="quiz-back">
-        <Ionicons name="arrow-back" size={22} color={theme.text} />
-      </Pressable>
-      <ThemedText style={styles.headerTitle}>Quiz</ThemedText>
-      <View style={[styles.progressPill, { backgroundColor: theme.backgroundElement }]}>
-        <ThemedText style={styles.progressText}>
-          {questions.length > 0
-            ? `${Math.min(index + 1, questions.length)}/${questions.length}`
-            : '0/0'}
-        </ThemedText>
-      </View>
-    </View>
+    <ScreenHeader
+      title="Quiz"
+      backTestID="quiz-back"
+      right={
+        <View style={[styles.progressPill, { backgroundColor: theme.backgroundElement, borderColor: theme.border }]}>
+          <ThemedText style={styles.progressText}>
+            {questions.length > 0
+              ? `${Math.min(index + 1, questions.length)}/${questions.length}`
+              : '0/0'}
+          </ThemedText>
+        </View>
+      }
+    />
   );
 
   const typeTabs = (
@@ -675,20 +670,20 @@ export default function QuizScreen() {
 
   if (loading) {
     return (
-      <ThemedView style={styles.root}>
+      <IslamicScreen>
         <SafeAreaView edges={['top', 'bottom']} style={styles.center}>
           <ActivityIndicator size="large" color={Brand.emerald} />
           <ThemedText themeColor="textSecondary" style={styles.loadingText}>
             Preparing your quiz…
           </ThemedText>
         </SafeAreaView>
-      </ThemedView>
+      </IslamicScreen>
     );
   }
 
   if (cards.length === 0) {
     return (
-      <ThemedView style={styles.root}>
+      <IslamicScreen>
         <SafeAreaView edges={['top', 'bottom']} style={styles.safe}>
           {header}
           <View style={styles.center}>
@@ -705,25 +700,25 @@ export default function QuizScreen() {
             </View>
             <ThemedText style={styles.emptyTitle}>Nothing to quiz yet</ThemedText>
             <ThemedText style={styles.emptyBody} themeColor="textSecondary">
-              Complete your first lesson — create a plan on the Today screen
+              Create a plan to get your first lesson
             </ThemedText>
             <Pressable
-              onPress={() => router.push('/')}
+              onPress={() => router.push('/onboarding')}
               style={[styles.primaryBtn, { backgroundColor: Brand.emerald }]}
               accessibilityRole="button"
-              accessibilityLabel="Open the Today screen"
+              accessibilityLabel="Create a plan"
               testID="quiz-open-today">
-              <ThemedText style={styles.primaryBtnText}>Open Today</ThemedText>
+              <ThemedText style={styles.primaryBtnText}>Create a plan</ThemedText>
             </Pressable>
           </View>
         </SafeAreaView>
-      </ThemedView>
+      </IslamicScreen>
     );
   }
 
   if (finished) {
     return (
-      <ThemedView style={styles.root}>
+      <IslamicScreen>
         <SafeAreaView edges={['top', 'bottom']} style={styles.safe}>
           {header}
           <ScrollView contentContainerStyle={styles.summaryBody}>
@@ -768,12 +763,12 @@ export default function QuizScreen() {
             </Pressable>
           </ScrollView>
         </SafeAreaView>
-      </ThemedView>
+      </IslamicScreen>
     );
   }
 
   return (
-    <ThemedView style={styles.root}>
+    <IslamicScreen>
       <SafeAreaView edges={['top', 'bottom']} style={styles.safe}>
         {header}
 
@@ -1040,22 +1035,13 @@ export default function QuizScreen() {
           )}
         </ScrollView>
       </SafeAreaView>
-    </ThemedView>
+    </IslamicScreen>
   );
 }
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
   safe: { flex: 1 },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.two,
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.two,
-  },
-  headerTitle: { flex: 1, fontSize: 20, fontWeight: 700, textAlign: 'center' },
-  iconBtn: { padding: Spacing.two, borderRadius: 999, borderWidth: 1 },
   progressPill: {
     minWidth: 38,
     paddingHorizontal: Spacing.two,

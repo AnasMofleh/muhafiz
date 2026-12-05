@@ -1,11 +1,10 @@
-import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { FlatList, Pressable, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { HeaderButton, IslamicScreen, ScreenHeader } from '@/components/islamic/screen';
 import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
-import { Brand, Fonts, Spacing } from '@/constants/theme';
+import { Brand, Spacing } from '@/constants/theme';
 import { getIndex } from '@/data/quran';
 import { useTheme } from '@/hooks/use-theme';
 import { useT } from '@/lib/i18n';
@@ -17,31 +16,16 @@ export default function MushafScreen() {
   const index = getIndex();
 
   return (
-    <ThemedView style={styles.root}>
+    <IslamicScreen>
       <SafeAreaView edges={['top', 'bottom']} style={styles.safe}>
-        <View style={styles.header}>
-          <Pressable
-            onPress={() => router.back()}
-            style={[styles.iconBtn, { borderColor: theme.backgroundSelected }]}
-            accessibilityRole="button"
-            accessibilityLabel="Back"
-            testID="mushaf-back">
-            <Ionicons name="arrow-back" size={22} color={theme.text} />
-          </Pressable>
-          <View style={styles.headerText}>
-            <ThemedText style={styles.appName}>{t('mushaf.title')}</ThemedText>
-            <ThemedText style={styles.appSub} themeColor="textSecondary">
-              {t('mushaf.listSubtitle', { ayahs: index.ayahCount })}
-            </ThemedText>
-          </View>
-          <Pressable
-            onPress={() => router.push('/settings')}
-            style={[styles.iconBtn, { borderColor: theme.backgroundSelected }]}
-            accessibilityRole="button"
-            accessibilityLabel={t('common.settings')}>
-            <Ionicons name="settings-outline" size={22} color={theme.text} />
-          </Pressable>
-        </View>
+        <ScreenHeader
+          title={t('mushaf.title')}
+          subtitle={t('mushaf.listSubtitle', { ayahs: index.ayahCount })}
+          backTestID="mushaf-back"
+          right={
+            <HeaderButton icon="settings-outline" label={t('common.settings')} onPress={() => router.push('/settings')} />
+          }
+        />
 
         <FlatList
           data={index.surahs}
@@ -79,29 +63,13 @@ export default function MushafScreen() {
           )}
         />
       </SafeAreaView>
-    </ThemedView>
+    </IslamicScreen>
   );
 }
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
   safe: { flex: 1 },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: Spacing.two,
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.two,
-  },
-  headerText: { flex: 1 },
-  appName: { fontSize: 28, fontWeight: 700, color: Brand.emerald, fontFamily: Fonts.sans },
-  appSub: { fontSize: 13, marginTop: 2 },
-  iconBtn: {
-    padding: Spacing.two,
-    borderRadius: 999,
-    borderWidth: 1,
-  },
   list: { paddingHorizontal: Spacing.three, paddingBottom: Spacing.six, gap: Spacing.two },
   row: {
     flexDirection: 'row',

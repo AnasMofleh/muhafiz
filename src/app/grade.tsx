@@ -1,12 +1,12 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import { Linking, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { MushafText } from '@/components/mushaf-text';
+import { IslamicScreen, ScreenHeader } from '@/components/islamic/screen';
 import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
 import { Brand, Spacing } from '@/constants/theme';
 import { getSurah } from '@/data/quran';
 import type { SurahData } from '@/data/types';
@@ -32,7 +32,6 @@ const RATINGS: { rating: Rating; label: string; short: string }[] = [
 export default function GradeScreen() {
   const theme = useTheme();
   const isDark = useColorScheme() === 'dark';
-  const router = useRouter();
   const t = useT();
   const { p } = useLocalSearchParams<{ p?: string }>();
   const { fontScale, mushafTextColor, mushafParchment } = useSettings();
@@ -103,19 +102,9 @@ export default function GradeScreen() {
   };
 
   return (
-    <ThemedView style={styles.root}>
+    <IslamicScreen>
       <SafeAreaView edges={['top', 'bottom']} style={styles.safe}>
-        <View style={styles.header}>
-          <Pressable
-            onPress={() => router.back()}
-            style={[styles.iconBtn, { borderColor: theme.backgroundSelected }]}
-            accessibilityRole="button"
-            accessibilityLabel={t('common.back')}>
-            <Ionicons name="arrow-back" size={22} color={theme.text} />
-          </Pressable>
-          <ThemedText style={styles.title}>{t('grade.title')}</ThemedText>
-          <View style={styles.headerRight} />
-        </View>
+        <ScreenHeader title={t('grade.title')} />
 
         <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
           {!request ? (
@@ -261,23 +250,13 @@ export default function GradeScreen() {
           )}
         </ScrollView>
       </SafeAreaView>
-    </ThemedView>
+    </IslamicScreen>
   );
 }
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
   safe: { flex: 1 },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.three,
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.two,
-  },
-  iconBtn: { padding: Spacing.two, borderRadius: 999, borderWidth: 1 },
-  title: { fontSize: 20, fontWeight: 700, flex: 1, textAlign: 'center' },
-  headerRight: { width: 38 },
   body: { padding: Spacing.three, paddingBottom: Spacing.six, gap: Spacing.three },
   hint: { fontSize: 13, textAlign: 'center' },
   card: { borderRadius: 14, padding: Spacing.three, gap: Spacing.two },
