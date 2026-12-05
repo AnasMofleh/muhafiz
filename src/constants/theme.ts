@@ -7,21 +7,55 @@ import '@/global.css';
 
 import { Platform } from 'react-native';
 
+/**
+ * Islamic design palette — warm parchment & ink by day, deep night-emerald
+ * & antique gold by night. Every screen reads these tokens via useTheme(),
+ * so the whole app shares one look.
+ */
 export const Colors = {
   light: {
-    text: '#000000',
-    background: '#ffffff',
-    backgroundElement: '#f8f9fa',
-    backgroundSelected: '#e9ecef',
-    textSecondary: '#60646C',
+    text: '#1C2A22', // ink
+    background: '#F6F0E1', // parchment
+    backgroundElement: '#FFFBF1', // ivory card
+    backgroundSelected: '#EEE3C9', // pressed / track
+    textSecondary: '#6B634D',
+    /** hairline ornament borders */
+    border: '#E2D2A8',
+    /** primary action / mastered */
+    accent: '#196F15',
+    /** decorative gold (strokes, stars) */
+    gold: '#B8913A',
+    /** gold that is readable as text (≥ 4.5:1 on ivory) */
+    goldText: '#8A6A12',
   },
   dark: {
-    text: '#ffffff',
-    background: '#000000',
-    backgroundElement: '#212225',
-    backgroundSelected: '#2E3135',
-    textSecondary: '#B0B4BA',
+    text: '#F4ECD8',
+    background: '#08201A', // night emerald
+    backgroundElement: '#0F2D25',
+    backgroundSelected: '#173D33',
+    textSecondary: '#B6AE93',
+    border: '#2A4B3F',
+    accent: '#5DCB8A',
+    gold: '#E2BE62',
+    goldText: '#E9C979',
   },
+} as const;
+
+/** Jewel tones used for medallions (emerald, lapis, gold, turquoise, garnet, indigo). */
+export const Jewel = {
+  emerald: '#196F15',
+  lapis: '#15546F',
+  gold: '#A57E26',
+  turquoise: '#0E7C7B',
+  garnet: '#8A3240',
+  indigo: '#3A4A7A',
+} as const;
+
+/** Font families loaded in the root layout. Amiri also carries Latin glyphs. */
+export const IslamicFonts = {
+  display: 'Amiri-Bold',
+  arabic: 'Amiri',
+  arabicBold: 'Amiri-Bold',
 } as const;
 
 /** Semantic status colors shared across practice modes (theme-independent). */

@@ -16,8 +16,8 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { MushafText } from '@/components/mushaf-text';
+import { IslamicScreen, ScreenHeader } from '@/components/islamic/screen';
 import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
 import { Brand, Fonts, Spacing } from '@/constants/theme';
 import { getSurah } from '@/data/quran';
 import type { AyahRef, SurahData } from '@/data/types';
@@ -196,7 +196,7 @@ export default function SurahScreen() {
 
   if (invalid) {
     return (
-      <ThemedView style={styles.root}>
+      <IslamicScreen pattern={false}>
         <SafeAreaView edges={['top', 'bottom']} style={styles.centerWrap}>
           <ThemedText style={styles.notFoundTitle}>{t('mushaf.surahNotFound')}</ThemedText>
           <ThemedText style={styles.notFoundSub} themeColor="textSecondary">
@@ -210,17 +210,17 @@ export default function SurahScreen() {
             <ThemedText style={styles.backHomeText}>{t('mushaf.backToList')}</ThemedText>
           </Pressable>
         </SafeAreaView>
-      </ThemedView>
+      </IslamicScreen>
     );
   }
 
   if (!surah) {
     return (
-      <ThemedView style={styles.root}>
+      <IslamicScreen pattern={false}>
         <SafeAreaView edges={['top', 'bottom']} style={styles.centerWrap}>
           <ThemedText themeColor="textSecondary">{t('common.loading')}</ThemedText>
         </SafeAreaView>
-      </ThemedView>
+      </IslamicScreen>
     );
   }
 
@@ -234,26 +234,15 @@ export default function SurahScreen() {
   };
 
   return (
-    <ThemedView style={styles.root}>
+    <IslamicScreen pattern={false}>
       <SafeAreaView edges={['top', 'bottom']} style={styles.safe}>
         {/* Header */}
-        <View style={styles.header}>
-          <Pressable
-            onPress={() => router.back()}
-            style={[styles.iconBtn, { borderColor: theme.backgroundSelected }]}
-            accessibilityRole="button"
-            accessibilityLabel={t('common.back')}>
-            <Ionicons name="arrow-back" size={22} color={theme.text} />
-          </Pressable>
-          <View style={styles.headerText}>
-            <ThemedText style={styles.surahName}>{surah.name}</ThemedText>
-            <ThemedText style={styles.surahSub} themeColor="textSecondary">
-              {surah.englishName} · {surah.ayahCount} {t('common.ayahs')} ·{' '}
-              {surah.revelationType === 'Meccan' ? t('mushaf.meccan') : t('mushaf.medinan')}
-            </ThemedText>
-          </View>
-          <View style={styles.headerRight} />
-        </View>
+        <ScreenHeader
+          title={surah.name}
+          subtitle={`${surah.englishName} · ${surah.ayahCount} ${t('common.ayahs')} · ${
+            surah.revelationType === 'Meccan' ? t('mushaf.meccan') : t('mushaf.medinan')
+          }`}
+        />
 
         {/* Layout / palette toolbar */}
         <View style={styles.toolbar}>
@@ -470,7 +459,7 @@ export default function SurahScreen() {
           </Pressable>
         </Modal>
       </SafeAreaView>
-    </ThemedView>
+    </IslamicScreen>
   );
 }
 
@@ -482,18 +471,6 @@ const styles = StyleSheet.create({
   notFoundSub: { fontSize: 15, textAlign: 'center' },
   backHomeBtn: { marginTop: Spacing.three, borderRadius: 999, paddingHorizontal: Spacing.four, paddingVertical: Spacing.two },
   backHomeText: { color: '#fff', fontSize: 15, fontWeight: 600 },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.three,
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.two,
-  },
-  iconBtn: { padding: Spacing.two, borderRadius: 999, borderWidth: 1 },
-  headerText: { flex: 1, alignItems: 'center' },
-  headerRight: { width: 38 },
-  surahName: { fontSize: 20, fontFamily: 'Amiri-Bold', lineHeight: 30 },
-  surahSub: { fontSize: 12 },
   toolbar: {
     flexDirection: 'row',
     alignItems: 'center',

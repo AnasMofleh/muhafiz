@@ -4,8 +4,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { IslamicScreen, ScreenHeader } from '@/components/islamic/screen';
 import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
 import { PracticeOptions } from '@/components/practice-options';
 import { Brand, Spacing } from '@/constants/theme';
 import { getSurah } from '@/data/quran';
@@ -184,33 +184,22 @@ export default function FlashcardsScreen() {
 
   if (loading) {
     return (
-      <ThemedView style={styles.root}>
+      <IslamicScreen>
         <SafeAreaView edges={['top', 'bottom']} style={styles.center}>
           <ActivityIndicator size="large" color={Brand.emerald} />
           <ThemedText themeColor="textSecondary" style={styles.loadingText}>
             Loading cards…
           </ThemedText>
         </SafeAreaView>
-      </ThemedView>
+      </IslamicScreen>
     );
   }
 
   if (cards.length === 0) {
     return (
-      <ThemedView style={styles.root}>
+      <IslamicScreen>
         <SafeAreaView edges={['top', 'bottom']} style={styles.safe}>
-          <View style={styles.header}>
-            <Pressable
-              onPress={() => router.back()}
-              style={[styles.iconBtn, { borderColor: theme.backgroundSelected }]}
-              accessibilityRole="button"
-              accessibilityLabel="Back"
-              testID="fc-back">
-              <Ionicons name="arrow-back" size={22} color={theme.text} />
-            </Pressable>
-            <ThemedText style={styles.headerTitle}>Flashcards</ThemedText>
-            <View style={styles.headerSpacer} />
-          </View>
+          <ScreenHeader title="Flashcards" backTestID="fc-back" />
           <View style={styles.center}>
             <View
               style={[
@@ -225,38 +214,27 @@ export default function FlashcardsScreen() {
             </View>
             <ThemedText style={styles.emptyTitle}>Nothing to practice yet</ThemedText>
             <ThemedText style={styles.emptyBody} themeColor="textSecondary">
-              Complete your first lesson — create a plan on the Today screen
+              Create a plan to get your first lesson
             </ThemedText>
             <Pressable
-              onPress={() => router.push('/')}
+              onPress={() => router.push('/onboarding')}
               style={[styles.primaryBtn, { backgroundColor: Brand.emerald }]}
               accessibilityRole="button"
-              accessibilityLabel="Open the Today screen"
+              accessibilityLabel="Create a plan"
               testID="fc-open-today">
-              <ThemedText style={styles.primaryBtnText}>Open Today</ThemedText>
+              <ThemedText style={styles.primaryBtnText}>Create a plan</ThemedText>
             </Pressable>
           </View>
         </SafeAreaView>
-      </ThemedView>
+      </IslamicScreen>
     );
   }
 
   if (finished) {
     return (
-      <ThemedView style={styles.root}>
+      <IslamicScreen>
         <SafeAreaView edges={['top', 'bottom']} style={styles.safe}>
-          <View style={styles.header}>
-            <Pressable
-              onPress={() => router.back()}
-              style={[styles.iconBtn, { borderColor: theme.backgroundSelected }]}
-              accessibilityRole="button"
-              accessibilityLabel="Back"
-              testID="fc-back">
-              <Ionicons name="arrow-back" size={22} color={theme.text} />
-            </Pressable>
-            <ThemedText style={styles.headerTitle}>Flashcards</ThemedText>
-            <View style={styles.headerSpacer} />
-          </View>
+          <ScreenHeader title="Flashcards" backTestID="fc-back" />
           <ScrollView contentContainerStyle={styles.summaryBody}>
             <View
               style={[
@@ -302,31 +280,26 @@ export default function FlashcardsScreen() {
             </Pressable>
           </ScrollView>
         </SafeAreaView>
-      </ThemedView>
+      </IslamicScreen>
     );
   }
 
   const progressLabel = `${Math.min(index + 1, cards.length)}/${cards.length}`;
 
   return (
-    <ThemedView style={styles.root}>
+    <IslamicScreen>
       <SafeAreaView edges={['top', 'bottom']} style={styles.safe}>
-        <View style={styles.header}>
-          <Pressable
-            onPress={() => router.back()}
-            style={[styles.iconBtn, { borderColor: theme.backgroundSelected }]}
-            accessibilityRole="button"
-            accessibilityLabel="Back"
-            testID="fc-back">
-            <Ionicons name="arrow-back" size={22} color={theme.text} />
-          </Pressable>
-          <ThemedText style={styles.headerTitle}>Flashcards</ThemedText>
-          <View style={[styles.progressPill, { backgroundColor: theme.backgroundElement }]}>
-            <ThemedText style={styles.progressText} testID="fc-progress">
-              {progressLabel}
-            </ThemedText>
-          </View>
-        </View>
+        <ScreenHeader
+          title="Flashcards"
+          backTestID="fc-back"
+          right={
+            <View style={[styles.progressPill, { backgroundColor: theme.backgroundElement, borderColor: theme.border }]}>
+              <ThemedText style={styles.progressText} testID="fc-progress">
+                {progressLabel}
+              </ThemedText>
+            </View>
+          }
+        />
 
         <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
           {error ? (
@@ -468,23 +441,13 @@ export default function FlashcardsScreen() {
           </View>
         </ScrollView>
       </SafeAreaView>
-    </ThemedView>
+    </IslamicScreen>
   );
 }
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
   safe: { flex: 1 },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.two,
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.two,
-  },
-  headerTitle: { flex: 1, fontSize: 20, fontWeight: 700, textAlign: 'center' },
-  headerSpacer: { width: 38 },
-  iconBtn: { padding: Spacing.two, borderRadius: 999, borderWidth: 1 },
   progressPill: {
     minWidth: 38,
     paddingHorizontal: Spacing.two,

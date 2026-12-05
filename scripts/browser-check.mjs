@@ -42,8 +42,8 @@ async function fail(label) {
   process.exit(1);
 }
 
-// 1. Today screen (home) — fresh profile shows the welcome card
-console.log('1. Today welcome card');
+// 1. Home — six cards + profile; with no plan the Practice card starts onboarding
+console.log('1. Home cards (no plan)');
 await page.goto(BASE, { waitUntil: 'networkidle', timeout: 60000 });
 try {
   await page.waitForSelector('[data-testid="today-create-plan"]', { timeout: 30000 });
@@ -52,7 +52,7 @@ try {
 }
 await page.waitForTimeout(1000);
 await page.screenshot({ path: path.join(OUT, '1-today-welcome.png') });
-console.log('   Today welcome card rendered');
+console.log('   home cards rendered, Practice card offers plan creation');
 
 // 2. Onboarding wizard -> plan creation
 console.log('2. onboarding + plan creation');
@@ -78,13 +78,13 @@ try {
   await page.waitForTimeout(400);
   const finish = page.locator('[data-testid="onboarding-finish"]');
   if (await finish.isVisible()) await finish.click();
-  await page.waitForSelector('[data-testid="today-start"]', { timeout: 30000 });
+  await page.waitForSelector('[data-testid="nav-practice"]', { timeout: 30000 });
 } catch {
   await fail('onboarding');
 }
 await page.waitForTimeout(800);
 await page.screenshot({ path: path.join(OUT, '2-today.png') });
-console.log('   plan created, Today blocks rendered');
+console.log('   plan created, home shows the six cards');
 
 // 3. Mushaf: surah list -> Al-Faatiha -> tap ayah -> REAL audio playback
 console.log('3. mushaf + audio playback');
@@ -224,17 +224,22 @@ try {
   await fail('i18n');
 }
 
-// 12. Path — histogram removed, surah list remains
+// 12. Path — horizontal juz map (30 levels) + started-surahs list
 await page.goto(`${BASE}path`, { waitUntil: 'networkidle', timeout: 60000 });
 try {
-  await page.waitForSelector('text=SURAHS IN YOUR PATH', { timeout: 30000 });
-  const histogramGone = (await page.evaluate(() => document.querySelectorAll('[data-testid^="path-bar-"]').length)) === 0;
-  if (!histogramGone) throw new Error('histogram still present');
+  await page.waitForSelector('[data-testid="path-juz-30"]', { timeout: 30000 });
+  const levels = await page.evaluate(() => document.querySelectorAll('[data-testid^="path-juz-"]').length);
+  if (levels !== 30) throw new Error(`expected 30 juz levels, got ${levels}`);
+  await page.waitForSelector('text=STARTED SURAHS', { timeout: 10000 });
+  await page.click('[data-testid="path-juz-30"]');
+  await page.waitForSelector('text=STARTED IN JUZ 30', { timeout: 10000 });
+  await page.click('[data-testid="path-show-all"]');
 } catch (e) {
   errors.push('PATH ASSERT: ' + e.message);
-  await fail('path-list');
+  await fail('path-map');
 }
-console.log('   path: histogram removed, surah list rendered');
+await page.screenshot({ path: path.join(OUT, '12-path.png') });
+console.log('   path: juz map with 30 levels, juz filter toggles the started list');
 
 // 13. Mushaf flow layout + gold preset + pages mode
 await page.goto(`${BASE}surah/1`, { waitUntil: 'networkidle', timeout: 60000 });

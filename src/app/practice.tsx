@@ -4,8 +4,8 @@ import { useCallback, useState, type ComponentProps } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { IslamicScreen, ScreenHeader } from '@/components/islamic/screen';
 import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
 import { Brand, Spacing } from '@/constants/theme';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { useTheme } from '@/hooks/use-theme';
@@ -89,25 +89,13 @@ export default function PracticeScreen() {
     : 0;
 
   return (
-    <ThemedView style={styles.root}>
+    <IslamicScreen>
       <SafeAreaView edges={['top', 'bottom']} style={styles.safe}>
-        <View style={styles.header}>
-          <Pressable
-            onPress={() => router.back()}
-            style={[styles.iconBtn, { borderColor: theme.backgroundSelected }]}
-            accessibilityRole="button"
-            accessibilityLabel="Back"
-            testID="practice-back">
-            <Ionicons name="arrow-back" size={22} color={theme.text} />
-          </Pressable>
-          <View style={styles.headerText}>
-            <ThemedText style={styles.headerTitle}>{t('practice.title')}</ThemedText>
-            <ThemedText style={styles.headerSub} themeColor="textSecondary">
-              {dueNow > 0 ? `${dueNow} due now` : 'Review at your own pace'}
-            </ThemedText>
-          </View>
-          <View style={styles.headerSpacer} />
-        </View>
+        <ScreenHeader
+          title={t('practice.title')}
+          subtitle={dueNow > 0 ? `${dueNow} due now` : 'Review at your own pace'}
+          backTestID="practice-back"
+        />
 
         {loading ? (
           <View style={styles.center}>
@@ -233,21 +221,21 @@ export default function PracticeScreen() {
                 </View>
                 <ThemedText style={styles.emptyTitle}>Practice needs a plan</ThemedText>
                 <ThemedText style={styles.emptyBody} themeColor="textSecondary">
-                  Complete your first lesson — create a plan on the Today screen. Your SABAQ,
-                  SABQI and MANZIL chunks become the practice queue.
+                  Create a plan to get your first lesson. Your SABAQ, SABQI and MANZIL chunks
+                  become the practice queue.
                 </ThemedText>
                 <Pressable
-                  onPress={() => router.push('/')}
+                  onPress={() => router.push('/onboarding')}
                   style={({ pressed }) => [
                     styles.secondaryBtn,
                     { borderColor: accent },
                     pressed && styles.pressed,
                   ]}
                   accessibilityRole="button"
-                  accessibilityLabel="Open the Today screen"
+                  accessibilityLabel={t('path.createPlan')}
                   testID="practice-open-today">
                   <ThemedText style={[styles.secondaryBtnText, { color: accent }]}>
-                    Open Today
+                    {t('path.createPlan')}
                   </ThemedText>
                   <Ionicons name="arrow-forward" size={16} color={accent} />
                 </Pressable>
@@ -299,25 +287,13 @@ export default function PracticeScreen() {
           </ScrollView>
         )}
       </SafeAreaView>
-    </ThemedView>
+    </IslamicScreen>
   );
 }
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
   safe: { flex: 1 },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.two,
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.two,
-  },
-  headerText: { flex: 1 },
-  headerTitle: { fontSize: 24, fontWeight: 700 },
-  headerSub: { fontSize: 12, marginTop: 1 },
-  headerSpacer: { width: 38 },
-  iconBtn: { padding: Spacing.two, borderRadius: 999, borderWidth: 1 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: Spacing.two },
   loadingText: { fontSize: 13 },
   body: {

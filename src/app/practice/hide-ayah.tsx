@@ -1,12 +1,11 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { MushafText } from '@/components/mushaf-text';
+import { HeaderButton, IslamicScreen, ScreenHeader } from '@/components/islamic/screen';
 import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
 import { Brand, Spacing } from '@/constants/theme';
 import { getSurah } from '@/data/quran';
 import type { SurahData } from '@/data/types';
@@ -25,7 +24,6 @@ import { useSettings } from '@/store/settings';
 export default function HideAyahScreen() {
   const theme = useTheme();
   const isDark = useColorScheme() === 'dark';
-  const router = useRouter();
   const t = useT();
   const { mushafTextColor, mushafParchment, fontScale, flashcardSurah, setFlashcardSurah } =
     useSettings();
@@ -88,26 +86,19 @@ export default function HideAyahScreen() {
   }
 
   return (
-    <ThemedView style={styles.root}>
+    <IslamicScreen>
       <SafeAreaView edges={['top', 'bottom']} style={styles.safe}>
-        <View style={styles.header}>
-          <Pressable
-            onPress={() => router.back()}
-            style={[styles.iconBtn, { borderColor: theme.backgroundSelected }]}
-            accessibilityRole="button"
-            accessibilityLabel={t('common.back')}>
-            <Ionicons name="arrow-back" size={22} color={theme.text} />
-          </Pressable>
-          <ThemedText style={styles.title}>{t('hideAyah.title')}</ThemedText>
-          <Pressable
-            onPress={() => setPanelOpen(true)}
-            style={[styles.iconBtn, { borderColor: theme.backgroundSelected }]}
-            accessibilityRole="button"
-            accessibilityLabel={t('common.settings')}
-            testID="hide-ayah-settings">
-            <Ionicons name="settings-outline" size={22} color={theme.text} />
-          </Pressable>
-        </View>
+        <ScreenHeader
+          title={t('hideAyah.title')}
+          right={
+            <HeaderButton
+              icon="settings-outline"
+              label={t('common.settings')}
+              onPress={() => setPanelOpen(true)}
+              testID="hide-ayah-settings"
+            />
+          }
+        />
 
         <ThemedText style={styles.hint} themeColor="textSecondary">
           {t('hideAyah.hint')}
@@ -237,23 +228,13 @@ export default function HideAyahScreen() {
           </View>
         </Modal>
       </SafeAreaView>
-    </ThemedView>
+    </IslamicScreen>
   );
 }
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
   safe: { flex: 1 },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.three,
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.two,
-  },
-  iconBtn: { padding: Spacing.two, borderRadius: 999, borderWidth: 1 },
-  title: { fontSize: 20, fontWeight: 700, flex: 1, textAlign: 'center' },
-  headerRight: { width: 38 },
   hint: { fontSize: 13, textAlign: 'center', paddingHorizontal: Spacing.four, marginBottom: Spacing.two },
   body: { paddingHorizontal: Spacing.three, paddingBottom: Spacing.four },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: Spacing.four },

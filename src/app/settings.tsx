@@ -1,11 +1,10 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Switch, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { IslamicScreen, ScreenHeader } from '@/components/islamic/screen';
 import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
 import { Brand, Spacing } from '@/constants/theme';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { useTheme } from '@/hooks/use-theme';
@@ -68,7 +67,6 @@ function parseCoordinate(text: string, min: number, max: number): number | null 
 export default function SettingsScreen() {
   const theme = useTheme();
   const isDark = useColorScheme() === 'dark';
-  const router = useRouter();
   const settings = useSettings();
   const t = useT();
 
@@ -429,19 +427,9 @@ export default function SettingsScreen() {
   };
 
   return (
-    <ThemedView style={styles.root}>
+    <IslamicScreen>
       <SafeAreaView edges={['top', 'bottom']} style={styles.safe}>
-        <View style={styles.header}>
-          <Pressable
-            onPress={() => router.back()}
-            style={[styles.iconBtn, { borderColor: theme.backgroundSelected }]}
-            accessibilityRole="button"
-            accessibilityLabel="Back">
-            <Ionicons name="arrow-back" size={22} color={theme.text} />
-          </Pressable>
-          <ThemedText style={styles.title}>{t('settings.title')}</ThemedText>
-          <View style={styles.headerRight} />
-        </View>
+        <ScreenHeader title={t('settings.title')} />
 
         <ScrollView contentContainerStyle={styles.body}>
           {/* GENERAL — language + theme */}
@@ -799,7 +787,7 @@ export default function SettingsScreen() {
             <View style={[styles.noteBox, { backgroundColor: theme.backgroundElement }]}>
               <Ionicons name="information-circle-outline" size={18} color={theme.textSecondary} />
               <ThemedText type="small" themeColor="textSecondary" style={styles.noteText}>
-                {'Reminders work in the mobile app (Expo Go) — on desktop the Today screen shows your due queue.'}
+                {'Reminders work in the mobile app (Expo Go) — on desktop the Practice screen shows your due queue.'}
               </ThemedText>
             </View>
           ) : (
@@ -972,23 +960,13 @@ export default function SettingsScreen() {
 </View>
         </ScrollView>
       </SafeAreaView>
-    </ThemedView>
+    </IslamicScreen>
   );
 }
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
   safe: { flex: 1 },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.three,
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.two,
-  },
-  iconBtn: { padding: Spacing.two, borderRadius: 999, borderWidth: 1 },
-  title: { fontSize: 20, fontWeight: 700, flex: 1, textAlign: 'center' },
-  headerRight: { width: 38 },
   body: { padding: Spacing.three, paddingBottom: Spacing.six, gap: Spacing.two },
   sectionTitle: { fontSize: 12, fontWeight: 700, letterSpacing: 1, marginTop: Spacing.three },
   groupCard: { borderRadius: 14, marginBottom: Spacing.three, overflow: 'hidden' },

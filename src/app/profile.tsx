@@ -4,8 +4,8 @@ import { useCallback, useState, type ComponentProps } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { IslamicScreen, ScreenHeader } from '@/components/islamic/screen';
 import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
 import { Brand, Spacing } from '@/constants/theme';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { useTheme } from '@/hooks/use-theme';
@@ -116,19 +116,9 @@ export default function ProfileScreen() {
   ];
 
   return (
-    <ThemedView style={styles.root}>
+    <IslamicScreen>
       <SafeAreaView edges={['top', 'bottom']} style={styles.safe}>
-        <View style={styles.header}>
-          <Pressable
-            onPress={() => router.back()}
-            style={[styles.iconBtn, { borderColor: theme.backgroundSelected }]}
-            accessibilityRole="button"
-            accessibilityLabel="Back">
-            <Ionicons name="arrow-back" size={22} color={theme.text} />
-          </Pressable>
-          <ThemedText style={styles.headerTitle}>{t('profile.title')}</ThemedText>
-          <View style={styles.headerRight} />
-        </View>
+        <ScreenHeader title={t('profile.title')} />
 
         {loading ? (
           <View style={styles.center}>
@@ -252,23 +242,13 @@ export default function ProfileScreen() {
           </ScrollView>
         )}
       </SafeAreaView>
-    </ThemedView>
+    </IslamicScreen>
   );
 }
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
   safe: { flex: 1 },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.three,
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.two,
-  },
-  iconBtn: { padding: Spacing.two, borderRadius: 999, borderWidth: 1 },
-  headerTitle: { flex: 1, textAlign: 'center', fontSize: 20, fontWeight: 700 },
-  headerRight: { width: 38 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   body: {
     padding: Spacing.three,
