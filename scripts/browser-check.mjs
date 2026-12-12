@@ -96,7 +96,7 @@ try {
 }
 await page.click('[data-testid="surah-1"]');
 try {
-  await page.waitForSelector('[data-testid="ayah-1"]', { timeout: 30000 });
+  await page.waitForSelector('[data-testid="verse-1"]', { timeout: 30000 });
 } catch {
   await fail('mushaf');
 }
@@ -110,7 +110,7 @@ await page.evaluate(() => {
   };
   window.Audio.prototype = Orig.prototype;
 });
-await page.click('[data-testid="ayah-1"]');
+await page.click('[data-testid="verse-play-1"]');
 try {
   await page.waitForSelector('text=Mahmoud Khalil Al-Husary', { timeout: 15000 });
   await page.waitForFunction(
@@ -139,7 +139,7 @@ await page.screenshot({ path: path.join(OUT, '3-mushaf-audio.png') });
 console.log('4. deep-link reload at /surah/2');
 await page.goto(`${BASE}surah/2`, { waitUntil: 'networkidle', timeout: 60000 });
 try {
-  await page.waitForSelector('[data-testid="ayah-1"]', { timeout: 30000 });
+  await page.waitForSelector('[data-testid="verse-1"]', { timeout: 30000 });
 } catch {
   await fail('deep-link');
 }
@@ -244,10 +244,10 @@ console.log('   path: juz map with 30 levels, juz filter toggles the started lis
 // 13. Mushaf flow layout + gold preset + pages mode
 await page.goto(`${BASE}surah/1`, { waitUntil: 'networkidle', timeout: 60000 });
 try {
-  await page.waitForSelector('[data-testid="ayah-1"]', { timeout: 30000 });
-  await page.click('[data-testid="mushaf-layout-toggle"]', { force: true });
+  await page.waitForSelector('[data-testid="verse-1"]', { timeout: 30000 });
+  await page.click('[data-testid="mushaf-layout-flow"]', { force: true });
   await page.waitForSelector('[data-testid="ayah-flow"]', { timeout: 15000 });
-  await page.click('[data-testid="mushaf-palette"]', { force: true });
+  await page.click('[data-testid="mushaf-options"]', { force: true });
   await page.waitForTimeout(400);
   await page.evaluate(() => {
     const el = [...document.querySelectorAll('button')].find(
@@ -257,7 +257,7 @@ try {
   });
   await page.waitForTimeout(400);
   // Close the palette by clicking the backdrop ABOVE the sheet.
-  await page.click('[data-testid="mushaf-palette-backdrop"]', { force: true, position: { x: 20, y: 20 } });
+  await page.click('[data-testid="mushaf-options-backdrop"]', { force: true, position: { x: 20, y: 20 } });
   await page.waitForTimeout(400);
   const goldVisible = await page.evaluate(() => {
     const el = [...document.querySelectorAll('span,div')].find(
@@ -266,8 +266,8 @@ try {
     return Boolean(el);
   });
   if (!goldVisible) throw new Error('gold text preset not applied');
-  // Pages mode: one more toggle (flow -> pages). Al-Fatiha sits on page 48.
-  await page.click('[data-testid="mushaf-layout-toggle"]', { force: true });
+  // Pages mode. Al-Fatiha sits on page 1.
+  await page.click('[data-testid="mushaf-layout-pages"]', { force: true });
   await page.waitForSelector('[data-testid^="ayah-page-"]', { timeout: 15000 });
 } catch (e) {
   errors.push('MUSHAF MODES ASSERT: ' + e.message);

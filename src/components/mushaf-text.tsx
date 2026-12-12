@@ -28,7 +28,7 @@ interface MushafTextProps {
   testIDPrefix?: string;
 }
 
-function resolveTextColor(
+export function resolveTextColor(
   textColor: MushafTextColor,
   isDark: boolean,
   themeText: string
@@ -45,7 +45,7 @@ function resolveTextColor(
   }
 }
 
-function toArabicIndic(number: number): string {
+export function toArabicIndic(number: number): string {
   const digits = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩'];
   return String(number)
     .split('')

@@ -36,4 +36,5 @@ npm run export:web      # static web build (GitHub Pages)
 ## Data & licenses
 
 - Quran text (Uthmani, Hafs) © Tanzil Project, distributed under [CC BY-ND 3.0](https://tanzil.net/docs/terms_of_service) — see `scripts/README.md` for build instructions.
+- Verse-by-verse translations (one per app language, via Tanzil / alquran.cloud): التفسير الميسر (King Fahad Quran Complex), Saheeh International, Knut Bernström. Tanzil translations are for non-commercial use with attribution; built by `node scripts/build-translation-data.mjs`.
 - Recitation audio is streamed from the everyayah.com / quran.com CDNs at runtime; files are not redistributed here.

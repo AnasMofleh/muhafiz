@@ -40,6 +40,8 @@ interface SettingsState {
   mushafLayout: MushafLayout;
   mushafTextColor: MushafTextColor;
   mushafParchment: boolean;
+  /** Show the translation under each ayah in the verse-by-verse reader. */
+  showTranslation: boolean;
 
   // Flashcards
   flashcardSection: FlashcardSection;
@@ -69,6 +71,7 @@ interface SettingsState {
   setMushafLayout: (layout: MushafLayout) => void;
   setMushafTextColor: (color: MushafTextColor) => void;
   setMushafParchment: (v: boolean) => void;
+  setShowTranslation: (v: boolean) => void;
 
   setFlashcardSection: (section: FlashcardSection) => void;
   setFlashcardSurah: (n: number) => void;
@@ -102,6 +105,7 @@ export const useSettings = create<SettingsState>()(
       mushafLayout: 'lines',
       mushafTextColor: 'classic',
       mushafParchment: false,
+      showTranslation: true,
 
       flashcardSection: 'today',
       flashcardSurah: 1,
@@ -128,6 +132,7 @@ export const useSettings = create<SettingsState>()(
       setMushafLayout: (mushafLayout) => set({ mushafLayout }),
       setMushafTextColor: (mushafTextColor) => set({ mushafTextColor }),
       setMushafParchment: (mushafParchment) => set({ mushafParchment }),
+      setShowTranslation: (showTranslation) => set({ showTranslation }),
 
       setFlashcardSection: (flashcardSection) => set({ flashcardSection }),
       setFlashcardSurah: (flashcardSurah) => set({ flashcardSurah }),

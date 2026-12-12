@@ -692,7 +692,7 @@ export default function SettingsScreen() {
                   },
                 ]}>
                 <ThemedText style={[styles.optionText, n === settings.repeatAyah && { color: chipText }]}>
-                  ×{n}
+                  {n}×
                 </ThemedText>
               </Pressable>
             ))}
@@ -702,14 +702,20 @@ export default function SettingsScreen() {
             MUSHAF TEXT SIZE
           </ThemedText>
           <View style={styles.optionRow}>
-            {[0.85, 1, 1.15].map((scale) => (
+            {[0.85, 1, 1.15, 1.3].map((scale) => (
               <Pressable
                 key={scale}
                 onPress={() => settings.setFontScale(scale)}
                 accessibilityRole="button"
                 accessibilityState={{ selected: scale === settings.fontScale }}
                 accessibilityLabel={
-                  scale === 0.85 ? 'Smaller mushaf text' : scale === 1.15 ? 'Larger mushaf text' : 'Default mushaf text'
+                  scale === 0.85
+                    ? 'Smaller mushaf text'
+                    : scale === 1.15
+                      ? 'Larger mushaf text'
+                      : scale === 1.3
+                        ? 'Largest mushaf text'
+                        : 'Default mushaf text'
                 }
                 style={[
                   styles.option,
@@ -719,7 +725,7 @@ export default function SettingsScreen() {
                   },
                 ]}>
                 <ThemedText style={[styles.optionText, scale === settings.fontScale && { color: chipText }]}>
-                  {scale === 0.85 ? 'A−' : scale === 1.15 ? 'A+' : 'A'}
+                  {scale === 0.85 ? 'A−' : scale === 1.15 ? 'A+' : scale === 1.3 ? 'A++' : 'A'}
                 </ThemedText>
               </Pressable>
             ))}
