@@ -1,0 +1,1 @@
+__d(function(e,o,a,d,n,r,t){n.exports=["Indeed, We have granted you, [O Muhammad], al-Kawthar.","So pray to your Lord and sacrifice [to Him alone].","Indeed, your enemy is the one cut off."]},1563,[]);

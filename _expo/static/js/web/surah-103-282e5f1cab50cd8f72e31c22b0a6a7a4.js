@@ -1,0 +1,1 @@
+__d(function(e,n,r,t,a,d,o){a.exports=["VID DEN flyende tiden!","M\xe4nniskan f\xf6rbereder helt visst sin egen underg\xe5ng,","utom de som tror och lever ett r\xe4ttskaffens liv och r\xe5der varandra [att h\xe5lla fast vid] sanningen och r\xe5der varandra [att b\xe4ra motg\xe5ng med] t\xe5lamod."]},1672,[]);

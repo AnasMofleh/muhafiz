@@ -1,0 +1,1 @@
+__d(function(r,a,d,n,e,i,k){e.exports=["S\xc4G: \"Ni som f\xf6rnekar sanningen!","Jag dyrkar inte vad ni dyrkar.","Inte heller dyrkar ni vad jag dyrkar.","Och jag kommer aldrig att dyrka vad ni dyrkar,","och ni kommer heller aldrig att dyrka vad jag dyrkar.","Ni har er tro - och jag har min tro!\""]},1678,[]);

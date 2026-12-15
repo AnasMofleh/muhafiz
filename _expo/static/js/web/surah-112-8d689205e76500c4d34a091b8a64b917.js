@@ -1,0 +1,1 @@
+__d(function(n,a,e,i,o,d,l){o.exports=["S\xc4G: \"Han \xe4r Gud - En,","Gud, den Evige, den av skapelsen Oberoende, av vilken alla beror.","Han har inte avlat och inte blivit avlad,","och ingen finns som kan liknas vid Honom.\""]},1681,[]);

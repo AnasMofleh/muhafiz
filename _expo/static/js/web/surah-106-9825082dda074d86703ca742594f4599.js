@@ -1,0 +1,1 @@
+__d(function(e,r,a,n,d,t,s){d.exports=["S\xc5 ATT Quraysh kunde f\xf6rbli enade och trygga,","enade och trygga vad g\xe4ller s\xe5v\xe4l deras vinter- som deras sommarf\xe4rder.","D\xe4rf\xf6r skall de tillbe Herren till denna Helgedom,","som har gett dem f\xf6da n\xe4r hungersn\xf6den hotade och trygghet n\xe4r fruktan hade f\xe5tt makt \xf6ver deras [sinnen]."]},1675,[]);

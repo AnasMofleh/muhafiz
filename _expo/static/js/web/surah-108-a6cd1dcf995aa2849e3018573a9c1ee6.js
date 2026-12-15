@@ -1,0 +1,1 @@
+__d(function(t,r,d,e,n,f,i){n.exports=["VI HAR sannerligen gett dig det goda i \xf6verfl\xf6d!","Be d\xe4rf\xf6r till din Herre och f\xf6rr\xe4tta [ditt] offer!","Det \xe4r den som \xe4r full av hat mot dig, som \xe4r utest\xe4ngd [fr\xe5n Guds n\xe5d]."]},1677,[]);

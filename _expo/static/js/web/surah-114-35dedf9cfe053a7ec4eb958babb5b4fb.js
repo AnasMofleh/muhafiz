@@ -1,0 +1,1 @@
+__d(function(n,s,r,a,o,e,i){o.exports=["S\xc4G: \"Jag s\xf6ker skydd hos m\xe4nniskornas Herre,","m\xe4nniskornas Konung,","m\xe4nniskornas Gud,","mot det onda som den f\xf6rr\xe4diske frestaren","viskar i m\xe4nniskornas hj\xe4rtan,","[viskar] genom [onda] osynliga v\xe4sen och [deras likar bland] m\xe4nniskorna.\""]},1683,[]);

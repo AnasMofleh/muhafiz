@@ -1,0 +1,1 @@
+__d(function(e,i,a,n,r,h,o){r.exports=["May the hands of Abu Lahab be ruined, and ruined is he.","His wealth will not avail him or that which he gained.","He will [enter to] burn in a Fire of [blazing] flame","And his wife [as well] - the carrier of firewood.","Around her neck is a rope of [twisted] fiber."]},1566,[]);

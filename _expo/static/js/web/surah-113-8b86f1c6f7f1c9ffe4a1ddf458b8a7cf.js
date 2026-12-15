@@ -1,0 +1,1 @@
+__d(function(n,d,e,t,a,o,r){a.exports=["S\xc4G: \"Jag s\xf6ker skydd hos gryningens Herre,","mot det onda i det som Han har skapat,","mot det onda i nattens t\xe4tnande m\xf6rker,","mot det onda fr\xe5n dem som bl\xe5ser p\xe5 knutar,","och mot det onda i avunden fr\xe5n den som avundas.\""]},1682,[]);

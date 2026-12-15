@@ -1,0 +1,1 @@
+__d(function(o,r,i,s,w,e,h){w.exports=["Say, \"O disbelievers,","I do not worship what you worship.","Nor are you worshippers of what I worship.","Nor will I be a worshipper of what you worship.","Nor will you be worshippers of what I worship.","For you is your religion, and for me is my religion.\""]},1564,[]);

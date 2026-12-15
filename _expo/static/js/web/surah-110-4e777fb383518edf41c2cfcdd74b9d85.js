@@ -1,0 +1,1 @@
+__d(function(e,r,n,i,l,o,s){l.exports=["D\xc5 GUDS hj\xe4lp kommer med segern,","och du ser m\xe4nniskorna i or\xe4kneliga skaror flocka sig till Guds religion,","lova och prisa d\xe5 din Herres namn och s\xf6k Hans f\xf6rl\xe5telse! Han \xe4r alltid beredd att ta emot den [uppriktigt] \xe5ngerfulles \xe5nger."]},1679,[]);
