@@ -1,139 +1,171 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useEffect, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { useRouter } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { MushafText } from '@/components/mushaf-text';
-import { HeaderButton, IslamicScreen, ScreenHeader } from '@/components/islamic/screen';
+import { IslamicScreen, ScreenHeader } from '@/components/islamic/screen';
 import { ThemedText } from '@/components/themed-text';
 import { Brand, Spacing } from '@/constants/theme';
 import { getSurah } from '@/data/quran';
 import type { SurahData } from '@/data/types';
-import { useColorScheme } from '@/hooks/use-color-scheme';
-import { useTheme } from '@/hooks/use-theme';
-import { ensureDb, recordActivity, localDateKey } from '@/lib/db';
+import { ensureDb, localDateKey, recordActivity } from '@/lib/db';
 import { useT } from '@/lib/i18n';
+import { markCardPracticed } from '@/lib/modes';
+import {
+  loadReciteSession,
+  spanLabel,
+  useSessionRange,
+  type ReciteSession,
+} from '@/lib/practice-session';
 import { useSettings } from '@/store/settings';
 
+/** The passage on screen. */
+interface Passage {
+  session: ReciteSession;
+  index: number;
+  surah: SurahData;
+  /** Last revealed ayah. */
+  current: number;
+}
+
+async function openPassage(session: ReciteSession, index: number): Promise<Passage | null> {
+  const span = session.spans[index];
+  const surah = span ? await getSurah(span.surah) : undefined;
+  return span && surah ? { session, index, surah, current: span.startAyah } : null;
+}
+
 /**
- * Hide & Recite — read the surah as it appears in the mushaf (continuous
- * flow) with EVERYTHING after the current ayah fully hidden. Each tap
- * reveals only the next ayah. No grading; keeps the daily streak alive.
- * Start-ayah + surah controls live behind the gear in the corner.
+ * Hide & Recite — read the session's passages as they appear in the mushaf
+ * (continuous flow) with EVERYTHING after the current ayah fully hidden. Each
+ * tap reveals only the next ayah. No grading; it keeps the daily streak alive
+ * and moves the plan past every unit recited to its end.
  */
 export default function HideAyahScreen() {
-  const theme = useTheme();
-  const isDark = useColorScheme() === 'dark';
+  const router = useRouter();
   const t = useT();
-  const { mushafTextColor, mushafParchment, fontScale, flashcardSurah, setFlashcardSurah } =
-    useSettings();
+  const range = useSessionRange();
+  const { mushafTextColor, mushafParchment, fontScale, language } = useSettings();
 
-  const [surah, setSurah] = useState<SurahData | null>(null);
-  const [startAyah, setStartAyah] = useState(1);
-  const [current, setCurrent] = useState(1);
-  const [panelOpen, setPanelOpen] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [passage, setPassage] = useState<Passage | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const recorded = useRef(new Set<string>());
+
+  const show = useCallback((next: Passage | null, emptyKey: string) => {
+    setPassage(next);
+    setMessage(next ? null : emptyKey);
+  }, []);
 
   useEffect(() => {
-    let cancelled = false;
-    setSurah(null);
-    setStartAyah(1);
-    setCurrent(1);
-    getSurah(flashcardSurah)
-      .then((data) => {
-        if (cancelled) return;
-        if (data) setSurah(data);
-        else setError(t('mushaf.surahNotFound'));
+    let active = true;
+    loadReciteSession(range)
+      .then((session) => openPassage(session, 0))
+      .then((first) => {
+        if (active) show(first, 'practice.planEmpty');
       })
       .catch(() => {
-        if (!cancelled) setError(t('mushaf.surahNotFound'));
+        if (active) show(null, 'practice.loadFailed');
       });
     return () => {
-      cancelled = true;
+      active = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [flashcardSurah]);
+  }, [range, show]);
 
-  const applyStartAyah = (ayah: number) => {
-    setStartAyah(ayah);
-    setCurrent(ayah);
-    setPanelOpen(false);
+  const span = passage ? passage.session.spans[passage.index] : null;
+  const isLastPassage = passage ? passage.index + 1 >= passage.session.spans.length : true;
+
+  /** Reciting counts as activity, and completes the plan units it covers. */
+  const record = async (ayah: number) => {
+    if (!passage || !span) return;
+    const recited = passage.session.units.filter(
+      (unit) =>
+        unit.surah === span.surah &&
+        unit.startAyah >= span.startAyah &&
+        unit.endAyah <= ayah &&
+        !recorded.current.has(unit.unitKey)
+    );
+    recited.forEach((unit) => recorded.current.add(unit.unitKey));
+    try {
+      await ensureDb();
+      await recordActivity(localDateKey());
+      for (const unit of recited) await markCardPracticed(unit);
+    } catch {
+      // Reciting must go on even when progress cannot be saved.
+    }
   };
 
   const reveal = () => {
-    if (!surah || current >= surah.ayahCount) return;
-    setCurrent(current + 1);
-    // A revealed ayah counts as practice — keeps the streak alive.
-    ensureDb()
-      .then(() => recordActivity(localDateKey()))
-      .catch(() => {});
+    if (!passage || !span || passage.current >= span.endAyah) return;
+    const next = passage.current + 1;
+    setPassage({ ...passage, current: next });
+    void record(next);
   };
 
-  const next = () => {
-    if (!surah) return;
-    if (current >= surah.ayahCount) {
-      setCurrent(startAyah);
-    } else {
-      setCurrent(current + 1);
+  const advance = async () => {
+    if (!passage || !span) return;
+    await record(span.endAyah);
+    if (isLastPassage) {
+      if (router.canGoBack()) router.back();
+      else router.replace('/practice');
+      return;
     }
+    show(
+      await openPassage(passage.session, passage.index + 1).catch(() => null),
+      'mushaf.surahNotFound'
+    );
   };
 
   // Everything AFTER the current ayah is fully hidden; a tap reveals only
   // the next one.
   const hidden = new Set<number>();
-  if (surah) {
-    for (let ayah = current + 1; ayah <= surah.ayahCount; ayah += 1) hidden.add(ayah);
+  if (passage && span) {
+    for (let ayah = passage.current + 1; ayah <= span.endAyah; ayah += 1) hidden.add(ayah);
   }
+
+  const position =
+    passage && passage.session.spans.length > 1
+      ? ` · ${passage.index + 1}/${passage.session.spans.length}`
+      : '';
 
   return (
     <IslamicScreen>
       <SafeAreaView edges={['top', 'bottom']} style={styles.safe}>
         <ScreenHeader
           title={t('hideAyah.title')}
-          right={
-            <HeaderButton
-              icon="settings-outline"
-              label={t('common.settings')}
-              onPress={() => setPanelOpen(true)}
-              testID="hide-ayah-settings"
-            />
-          }
+          subtitle={span ? `${spanLabel(span, language)}${position}` : undefined}
+          backTestID="hide-back"
         />
 
         <ThemedText style={styles.hint} themeColor="textSecondary">
           {t('hideAyah.hint')}
         </ThemedText>
 
-        {error ? (
-          <View style={styles.center}>
-            <ThemedText themeColor="textSecondary">{error}</ThemedText>
-          </View>
-        ) : surah ? (
+        {passage && span ? (
           <>
-            <ScrollView contentContainerStyle={styles.body}>
+            <ScrollView key={passage.index} contentContainerStyle={styles.body}>
               <MushafText
-                surah={surah}
-                fromAyah={startAyah}
+                surah={passage.surah}
+                fromAyah={span.startAyah}
+                toAyah={span.endAyah}
                 layout="flow"
                 textColor={mushafTextColor}
                 parchment={mushafParchment}
                 fontScale={fontScale}
-                currentAyah={current}
+                currentAyah={passage.current}
                 hiddenAyahs={hidden}
-                onAyahTap={() => {
-                  // Tapping the hidden area reveals only the next ayah.
-                  reveal();
-                }}
+                // Tapping the hidden area reveals only the next ayah.
+                onAyahTap={reveal}
                 testIDPrefix="hide-ayah"
               />
 
               <ThemedText style={styles.progress} themeColor="textSecondary">
-                {t('hideAyah.progress', { current, total: surah.ayahCount })}
+                {t('hideAyah.progress', { current: passage.current, total: span.endAyah })}
               </ThemedText>
             </ScrollView>
 
             <View style={styles.actions}>
-              {current < surah.ayahCount ? (
+              {passage.current < span.endAyah ? (
                 <Pressable
                   onPress={reveal}
                   style={[styles.primaryBtn, { backgroundColor: Brand.emerald }]}
@@ -145,95 +177,39 @@ export default function HideAyahScreen() {
                 </Pressable>
               ) : (
                 <Pressable
-                  onPress={next}
+                  onPress={() => void advance()}
                   style={[styles.primaryBtn, { backgroundColor: Brand.teal }]}
                   accessibilityRole="button"
-                  accessibilityLabel={t('common.next')}
-                  testID="hide-next">
-                  <ThemedText style={styles.primaryBtnText}>{t('common.next')}</ThemedText>
-                  <Ionicons name="arrow-forward" size={20} color="#fff" />
+                  testID={isLastPassage ? 'hide-finish' : 'hide-next'}>
+                  <ThemedText style={styles.primaryBtnText}>
+                    {isLastPassage ? t('common.finish') : t('common.next')}
+                  </ThemedText>
+                  <Ionicons
+                    name={
+                      isLastPassage
+                        ? 'checkmark'
+                        : language === 'ar'
+                          ? 'arrow-back'
+                          : 'arrow-forward'
+                    }
+                    size={20}
+                    color="#fff"
+                  />
                 </Pressable>
               )}
             </View>
           </>
         ) : (
           <View style={styles.center}>
-            <ThemedText themeColor="textSecondary">{t('common.loading')}</ThemedText>
+            <ThemedText themeColor="textSecondary">{t(message ?? 'common.loading')}</ThemedText>
           </View>
         )}
-
-        {/* Settings panel: start ayah + surah */}
-        <Modal
-          visible={panelOpen}
-          transparent
-          animationType="fade"
-          onRequestClose={() => setPanelOpen(false)}>
-          <View style={styles.modalBackdrop}>
-            <View style={[styles.modalCard, { backgroundColor: theme.background }]}>
-              <ThemedText type="subtitle" style={styles.modalTitle}>
-                {t('common.settings')}
-              </ThemedText>
-              <ThemedText style={styles.modalLabel} themeColor="textSecondary">
-                {t('common.surah')}
-              </ThemedText>
-              <View style={styles.stepperRow}>
-                <Pressable
-                  onPress={() => setFlashcardSurah(Math.max(1, flashcardSurah - 1))}
-                  style={[styles.stepBtn, { borderColor: theme.backgroundSelected }]}
-                  accessibilityRole="button"
-                  accessibilityLabel="Previous surah">
-                  <Ionicons name="remove" size={18} color={theme.text} />
-                </Pressable>
-                <ThemedText type="smallBold">
-                  {t('common.surah')} {flashcardSurah}
-                </ThemedText>
-                <Pressable
-                  onPress={() => setFlashcardSurah(Math.min(114, flashcardSurah + 1))}
-                  style={[styles.stepBtn, { borderColor: theme.backgroundSelected }]}
-                  accessibilityRole="button"
-                  accessibilityLabel="Next surah">
-                  <Ionicons name="add" size={18} color={theme.text} />
-                </Pressable>
-              </View>
-              <ThemedText style={styles.modalLabel} themeColor="textSecondary">
-                {t('recite.startAyah')}
-              </ThemedText>
-              <View style={styles.stepperRow}>
-                <Pressable
-                  onPress={() => applyStartAyah(Math.max(1, startAyah - 1))}
-                  style={[styles.stepBtn, { borderColor: theme.backgroundSelected }]}
-                  accessibilityRole="button"
-                  accessibilityLabel="Previous ayah">
-                  <Ionicons name="remove" size={18} color={theme.text} />
-                </Pressable>
-                <ThemedText type="smallBold" testID="hide-start-value">
-                  {t('common.ayah')} {startAyah}
-                </ThemedText>
-                <Pressable
-                  onPress={() => applyStartAyah(Math.min(surah?.ayahCount ?? 1, startAyah + 1))}
-                  style={[styles.stepBtn, { borderColor: theme.backgroundSelected }]}
-                  accessibilityRole="button"
-                  accessibilityLabel="Next ayah">
-                  <Ionicons name="add" size={18} color={theme.text} />
-                </Pressable>
-              </View>
-              <Pressable
-                onPress={() => setPanelOpen(false)}
-                style={[styles.closeBtn, { backgroundColor: Brand.emerald }]}
-                accessibilityRole="button"
-                accessibilityLabel={t('common.done')}>
-                <ThemedText style={styles.primaryBtnText}>{t('common.done')}</ThemedText>
-              </Pressable>
-            </View>
-          </View>
-        </Modal>
       </SafeAreaView>
     </IslamicScreen>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1 },
   safe: { flex: 1 },
   hint: { fontSize: 13, textAlign: 'center', paddingHorizontal: Spacing.four, marginBottom: Spacing.two },
   body: { paddingHorizontal: Spacing.three, paddingBottom: Spacing.four },
@@ -252,28 +228,4 @@ const styles = StyleSheet.create({
     paddingVertical: Spacing.three,
   },
   primaryBtnText: { color: '#fff', fontSize: 16, fontWeight: 700 },
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.55)',
-    justifyContent: 'center',
-    padding: Spacing.four,
-  },
-  modalCard: { borderRadius: 18, padding: Spacing.four, gap: Spacing.three },
-  modalTitle: { fontSize: 24, lineHeight: 30 },
-  modalLabel: { fontSize: 11, fontWeight: 700, letterSpacing: 1, marginTop: Spacing.two },
-  stepperRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.three },
-  stepBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  closeBtn: {
-    borderRadius: 12,
-    paddingVertical: Spacing.three,
-    alignItems: 'center',
-    marginTop: Spacing.two,
-  },
 });

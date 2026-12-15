@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter, type Href } from 'expo-router';
 import { useCallback, useState, type ComponentProps } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Path, Stop } from 'react-native-svg';
 
@@ -36,13 +36,42 @@ const CARDS: HomeCard[] = [
   { key: 'settings', labelKey: 'today.nav.settings', captionKey: 'today.nav.settingsCaption', arabic: 'الإعدادات', icon: 'settings', route: '/settings', jewel: Jewel.indigo, testID: 'nav-settings' },
 ];
 
-const CARD_HEIGHT = 200;
+/** Two cards per row, three rows: the grid always fills the first screen. */
+const ROWS: HomeCard[][] = [CARDS.slice(0, 2), CARDS.slice(2, 4), CARDS.slice(4, 6)];
+
+/** Cards share the height left under the header, between these bounds. Below
+ *  the minimum (e.g. a phone in landscape) the screen scrolls instead. */
+const CARD_MAX_HEIGHT = 200;
+const CARD_MIN_HEIGHT = 104;
+
+/** Below this window height the header tightens so the cards get more room. */
+const SHORT_SCREEN = 720;
+
+type CardSize = 'full' | 'medium' | 'compact';
+
+/** Card content steps down as the card gets shorter, so it always fits. */
+function cardSizeFor(height: number): CardSize {
+  if (height >= 185) return 'full';
+  if (height >= 140) return 'medium';
+  return 'compact';
+}
+
+const CARD_METRICS: Record<
+  CardSize,
+  { medallion: number; icon: number; label: number; labelLine: number; captionLines: number; showArabic: boolean }
+> = {
+  full: { medallion: 58, icon: 22, label: 19, labelLine: 26, captionLines: 2, showArabic: true },
+  medium: { medallion: 46, icon: 19, label: 17, labelLine: 22, captionLines: 1, showArabic: true },
+  compact: { medallion: 38, icon: 16, label: 16, labelLine: 20, captionLines: 1, showArabic: false },
+};
 
 export default function HomeScreen() {
   const theme = useTheme();
   const router = useRouter();
   const t = useT();
   const isArabic = useSettings((state) => state.language) === 'ar';
+  const short = useWindowDimensions().height < SHORT_SCREEN;
+  const gap = short ? 10 : Spacing.three;
 
   // null = still loading; drives the Practice card (first-run → onboarding).
   const [hasPlan, setHasPlan] = useState<boolean | null>(null);
@@ -73,16 +102,23 @@ export default function HomeScreen() {
   return (
     <IslamicScreen>
       <SafeAreaView edges={['top', 'bottom']} style={styles.safe}>
-        <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
-          <View style={styles.header}>
+        <ScrollView
+          contentContainerStyle={[styles.body, short && styles.bodyShort, { gap }]}
+          showsVerticalScrollIndicator={false}>
+          <View style={[styles.header, short && styles.headerShort]}>
             <View style={styles.brand}>
-              <Medallion size={44} fill={Jewel.emerald} stroke={theme.gold} ring="#FFFFFF">
+              <Medallion size={short ? 38 : 44} fill={Jewel.emerald} stroke={theme.gold} ring="#FFFFFF">
                 <Ionicons name="moon" size={17} color="#FFFFFF" style={styles.brandGlyph} />
               </Medallion>
               <View style={styles.brandText}>
-                <Text style={[styles.appName, { color: theme.text }]}>Muhafiz</Text>
-                <Text style={[styles.appSub, { color: theme.goldText }]} numberOfLines={1}>
-                  مُحافِظ · {t('today.appTagline')}
+                <Text style={[styles.appName, short && styles.appNameShort, { color: theme.text }]}>
+                  Muhafiz
+                </Text>
+                <Text
+                  style={[styles.appSub, short && styles.appSubShort, { color: theme.goldText }]}
+                  numberOfLines={1}>
+                  {/* The line's first letter sets its direction on web, so lead with the UI language. */}
+                  {isArabic ? `مُحافِظ · ${t('today.appTagline')}` : `${t('today.appTagline')} · مُحافِظ`}
                 </Text>
               </View>
             </View>
@@ -93,41 +129,45 @@ export default function HomeScreen() {
               testID="today-profile"
               hitSlop={6}
               style={({ pressed }) => pressed && styles.pressed}>
-              <Medallion size={50} fill={theme.backgroundElement} stroke={theme.gold}>
+              <Medallion size={short ? 42 : 50} fill={theme.backgroundElement} stroke={theme.gold}>
                 <Ionicons name="person" size={20} color={theme.text} />
               </Medallion>
             </Pressable>
           </View>
 
           <View style={styles.bismillahWrap}>
-            <OrnamentDivider color={theme.gold} width={200} />
+            <OrnamentDivider color={theme.gold} width={short ? 160 : 200} />
             <Text
-              style={[styles.bismillah, { color: theme.goldText }]}
+              style={[styles.bismillah, short && styles.bismillahShort, { color: theme.goldText }]}
               accessibilityLanguage="ar">
               بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ
             </Text>
           </View>
 
-          <View style={styles.grid}>
-            {CARDS.map((card) => {
-              const isPractice = card.key === 'practice';
-              const route: Href = isPractice && needsPlan ? '/onboarding' : card.route;
-              const caption = isPractice && needsPlan ? t('today.noPlan') : t(card.captionKey);
-              const badge = isPractice && due > 0 ? `${due} ${t('today.due')}` : null;
-              return (
-                <ArchCard
-                  key={card.key}
-                  card={card}
-                  label={t(card.labelKey)}
-                  caption={caption}
-                  arabic={isArabic ? null : card.arabic}
-                  badge={badge}
-                  highlight={isPractice && needsPlan}
-                  testID={isPractice && needsPlan ? 'today-create-plan' : card.testID}
-                  onPress={() => router.push(route)}
-                />
-              );
-            })}
+          <View style={[styles.grid, { gap }]}>
+            {ROWS.map((row) => (
+              <View key={row[0].key} style={[styles.row, { gap }]}>
+                {row.map((card) => {
+                  const isPractice = card.key === 'practice';
+                  const route: Href = isPractice && needsPlan ? '/onboarding' : card.route;
+                  const caption = isPractice && needsPlan ? t('today.noPlan') : t(card.captionKey);
+                  const badge = isPractice && due > 0 ? `${due} ${t('today.due')}` : null;
+                  return (
+                    <ArchCard
+                      key={card.key}
+                      card={card}
+                      label={t(card.labelKey)}
+                      caption={caption}
+                      arabic={isArabic ? null : card.arabic}
+                      badge={badge}
+                      highlight={isPractice && needsPlan}
+                      testID={isPractice && needsPlan ? 'today-create-plan' : card.testID}
+                      onPress={() => router.push(route)}
+                    />
+                  );
+                })}
+              </View>
+            ))}
           </View>
         </ScrollView>
       </SafeAreaView>
@@ -149,18 +189,28 @@ interface ArchCardProps {
 function ArchCard({ card, label, caption, arabic, badge, highlight, testID, onPress }: ArchCardProps) {
   const theme = useTheme();
   const gradId = useSvgId(`arch-${card.key}`);
-  const [width, setWidth] = useState(0);
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  const { width, height } = size;
+  const m = CARD_METRICS[cardSizeFor(height)];
+  // The arch's rise grows with the card height, so the content starts lower in taller cards.
+  const contentTop = Math.max(14, Math.round(height * 0.17));
 
   return (
     <Pressable
       testID={testID}
       onPress={onPress}
-      onLayout={(e) => setWidth(Math.round(e.nativeEvent.layout.width))}
+      onLayout={(e) => {
+        const next = {
+          width: Math.round(e.nativeEvent.layout.width),
+          height: Math.round(e.nativeEvent.layout.height),
+        };
+        setSize((prev) => (prev.width === next.width && prev.height === next.height ? prev : next));
+      }}
       accessibilityRole="button"
       accessibilityLabel={`${label} — ${caption}${badge ? `, ${badge}` : ''}`}
       style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}>
-      {width > 0 ? (
-        <Svg width={width} height={CARD_HEIGHT} style={StyleSheet.absoluteFill}>
+      {width > 0 && height > 0 ? (
+        <Svg width={width} height={height} style={StyleSheet.absoluteFill}>
           <Defs>
             <LinearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
               <Stop offset="0" stopColor={card.jewel} stopOpacity={0.16} />
@@ -169,13 +219,13 @@ function ArchCard({ card, label, caption, arabic, badge, highlight, testID, onPr
             </LinearGradient>
           </Defs>
           <Path
-            d={archPath(width, CARD_HEIGHT, 1)}
+            d={archPath(width, height, 1)}
             fill={theme.backgroundElement}
             stroke={highlight ? theme.accent : theme.gold}
             strokeWidth={highlight ? 2.2 : 1.4}
           />
           <Path
-            d={archPath(width, CARD_HEIGHT, 7)}
+            d={archPath(width, height, 7)}
             fill={`url(#${gradId})`}
             stroke={theme.gold}
             strokeOpacity={0.45}
@@ -184,25 +234,35 @@ function ArchCard({ card, label, caption, arabic, badge, highlight, testID, onPr
         </Svg>
       ) : null}
 
-      <View style={styles.cardContent}>
-        <Medallion size={58} fill={card.jewel} stroke={theme.gold} ring="#FFFFFF">
-          <Ionicons name={card.icon} size={22} color="#FFFFFF" />
-        </Medallion>
-        <Text style={[styles.cardLabel, { color: theme.text }]} numberOfLines={1}>
-          {label}
-        </Text>
-        {arabic ? (
-          <Text style={[styles.cardArabic, { color: theme.goldText }]} numberOfLines={1}>
-            {arabic}
+      {height > 0 ? (
+        <View style={[styles.cardContent, { paddingTop: contentTop }]}>
+          <Medallion size={m.medallion} fill={card.jewel} stroke={theme.gold} ring="#FFFFFF">
+            <Ionicons name={card.icon} size={m.icon} color="#FFFFFF" />
+          </Medallion>
+          <Text
+            style={[styles.cardLabel, { color: theme.text, fontSize: m.label, lineHeight: m.labelLine }]}
+            numberOfLines={1}>
+            {label}
           </Text>
-        ) : null}
-        <Text style={[styles.cardCaption, { color: theme.textSecondary }]} numberOfLines={2}>
-          {caption}
-        </Text>
-      </View>
+          {arabic && m.showArabic ? (
+            <Text style={[styles.cardArabic, { color: theme.goldText }]} numberOfLines={1}>
+              {arabic}
+            </Text>
+          ) : null}
+          <Text
+            style={[styles.cardCaption, { color: theme.textSecondary }]}
+            numberOfLines={m.captionLines}>
+            {caption}
+          </Text>
+        </View>
+      ) : null}
 
       {badge ? (
-        <View style={[styles.badge, { backgroundColor: Jewel.emerald, borderColor: theme.gold }]}>
+        <View
+          style={[
+            styles.badge,
+            { top: contentTop + Math.round(m.medallion * 0.55), backgroundColor: Jewel.emerald, borderColor: theme.gold },
+          ]}>
           <Text style={styles.badgeText}>{badge}</Text>
         </View>
       ) : null}
@@ -213,25 +273,30 @@ function ArchCard({ card, label, caption, arabic, badge, highlight, testID, onPr
 const styles = StyleSheet.create({
   safe: { flex: 1 },
   body: {
+    // Fill the screen so the card rows can share the height left under the header.
+    flexGrow: 1,
     paddingHorizontal: Spacing.three,
     paddingTop: Spacing.two,
-    paddingBottom: Spacing.five,
-    gap: Spacing.three,
+    paddingBottom: Spacing.four,
     maxWidth: 640,
     width: '100%',
     alignSelf: 'center',
   },
+  bodyShort: { paddingTop: Spacing.one, paddingBottom: Spacing.three },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingTop: Spacing.two,
   },
+  headerShort: { paddingTop: Spacing.one },
   brand: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two, flex: 1 },
   brandGlyph: { transform: [{ rotate: '-30deg' }] },
   brandText: { flex: 1 },
   appName: { fontFamily: IslamicFonts.display, fontSize: 30, lineHeight: 38 },
+  appNameShort: { fontSize: 25, lineHeight: 32 },
   appSub: { fontFamily: IslamicFonts.arabic, fontSize: 14, lineHeight: 20, marginTop: -4 },
+  appSubShort: { fontSize: 13, lineHeight: 18 },
   bismillahWrap: { alignItems: 'center', gap: 2 },
   bismillah: {
     fontFamily: IslamicFonts.arabic,
@@ -239,27 +304,25 @@ const styles = StyleSheet.create({
     lineHeight: 48,
     textAlign: 'center',
   },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.three, justifyContent: 'space-between' },
-  card: { flexBasis: '46%', flexGrow: 1, height: CARD_HEIGHT },
+  bismillahShort: { fontSize: 22, lineHeight: 36 },
+  grid: { flex: 1 },
+  row: { flex: 1, flexDirection: 'row', minHeight: CARD_MIN_HEIGHT, maxHeight: CARD_MAX_HEIGHT },
+  card: { flex: 1 },
   cardPressed: { transform: [{ scale: 0.97 }], opacity: 0.92 },
   cardContent: {
     flex: 1,
     alignItems: 'center',
-    paddingTop: 34,
     paddingHorizontal: Spacing.three,
   },
   cardLabel: {
     fontFamily: IslamicFonts.display,
-    fontSize: 19,
-    lineHeight: 26,
-    marginTop: Spacing.two,
+    marginTop: Spacing.one,
     textAlign: 'center',
   },
   cardArabic: { fontFamily: IslamicFonts.arabic, fontSize: 15, lineHeight: 22, textAlign: 'center' },
   cardCaption: { fontSize: 12, lineHeight: 16, textAlign: 'center', marginTop: 2 },
   badge: {
     position: 'absolute',
-    top: 80,
     right: 10,
     borderRadius: 999,
     borderWidth: 1,

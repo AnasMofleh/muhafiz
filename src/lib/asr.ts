@@ -1,5 +1,3 @@
-import { Platform } from 'react-native';
-
 import { DAILY_ASR_QUOTA, useAsrStore } from '@/store/asr';
 
 const GROQ_TRANSCRIPTION_URL = 'https://api.groq.com/openai/v1/audio/transcriptions';
@@ -7,7 +5,6 @@ const GROQ_TRANSCRIPTION_URL = 'https://api.groq.com/openai/v1/audio/transcripti
 export type AsrErrorCode =
   | 'missing-key'
   | 'too-short'
-  | 'unavailable'
   | 'quota'
   | 'request-failed';
 
@@ -27,115 +24,12 @@ export type RecordingInput = { uri: string; mimeType: string } | { blob: Blob };
 
 const MISSING_KEY_MESSAGE = 'Check your Groq API key in settings';
 const TOO_SHORT_MESSAGE = 'Recording too short';
-const UNAVAILABLE_MESSAGE = 'Speech recognition unavailable on this browser';
-
-// ---------------------------------------------------------------------------
-// Browser SpeechRecognition fallback (Groq may fail CORS on the web build)
-// ---------------------------------------------------------------------------
-
-interface SpeechRecognitionEventLike {
-  results: ArrayLike<ArrayLike<{ transcript?: string }>>;
-}
-
-interface SpeechRecognitionLike {
-  lang: string;
-  continuous: boolean;
-  interimResults: boolean;
-  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
-  onerror: ((event: { error?: string }) => void) | null;
-  onend: (() => void) | null;
-  start: () => void;
-  stop: () => void;
-  abort: () => void;
-}
-
-type SpeechRecognitionConstructor = new () => SpeechRecognitionLike;
-
-function getSpeechRecognitionConstructor(): SpeechRecognitionConstructor | null {
-  if (Platform.OS !== 'web') return null;
-
-  const scope = globalThis as unknown as {
-    SpeechRecognition?: SpeechRecognitionConstructor;
-    webkitSpeechRecognition?: SpeechRecognitionConstructor;
-  };
-
-  return scope.SpeechRecognition ?? scope.webkitSpeechRecognition ?? null;
-}
-
-function recognizeWithBrowser(): Promise<string> {
-  const Recognition = getSpeechRecognitionConstructor();
-
-  if (!Recognition) {
-    return Promise.reject(new AsrError('unavailable', UNAVAILABLE_MESSAGE));
-  }
-
-  return new Promise<string>((resolve, reject) => {
-    let settled = false;
-    let recognition: SpeechRecognitionLike;
-
-    const finish = (action: () => void) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timeout);
-      action();
-    };
-
-    const timeout = setTimeout(() => {
-      finish(() => {
-        try {
-          recognition.abort();
-        } catch {
-          // ignore
-        }
-        reject(new AsrError('unavailable', UNAVAILABLE_MESSAGE));
-      });
-    }, 15000);
-
-    try {
-      recognition = new Recognition();
-    } catch {
-      clearTimeout(timeout);
-      reject(new AsrError('unavailable', UNAVAILABLE_MESSAGE));
-      return;
-    }
-
-    recognition.lang = 'ar-SA';
-    recognition.continuous = false;
-    recognition.interimResults = false;
-
-    recognition.onresult = (event) => {
-      const transcript = event.results?.[0]?.[0]?.transcript?.trim() ?? '';
-
-      if (transcript) {
-        finish(() => resolve(transcript));
-      }
-    };
-
-    recognition.onerror = (event) => {
-      if (event.error === 'no-speech') {
-        finish(() => reject(new AsrError('too-short', TOO_SHORT_MESSAGE)));
-      } else {
-        finish(() => reject(new AsrError('unavailable', UNAVAILABLE_MESSAGE)));
-      }
-    };
-
-    recognition.onend = () => {
-      finish(() => reject(new AsrError('too-short', TOO_SHORT_MESSAGE)));
-    };
-
-    try {
-      recognition.start();
-    } catch {
-      finish(() => reject(new AsrError('unavailable', UNAVAILABLE_MESSAGE)));
-    }
-  });
-}
 
 // ---------------------------------------------------------------------------
 // Groq Whisper
 // ---------------------------------------------------------------------------
 
-function buildFormData(recording: RecordingInput, targetAyahText: string): FormData {
+function buildFormData(recording: RecordingInput): FormData {
   const form = new FormData();
 
   if ('blob' in recording) {
@@ -160,10 +54,11 @@ function buildFormData(recording: RecordingInput, targetAyahText: string): FormD
     );
   }
 
+  // No `prompt` with the expected ayahs: it nudges Whisper to write the right
+  // word even when the reader said something else.
   form.append('model', 'whisper-large-v3');
   form.append('language', 'ar');
   form.append('temperature', '0');
-  form.append('prompt', targetAyahText);
   form.append('response_format', 'json');
 
   return form;
@@ -192,7 +87,7 @@ async function transcribeWithGroq(form: FormData, apiKey: string): Promise<strin
     if (response.status === 429) {
       throw new AsrError(
         'quota',
-        'Groq rate limit reached. Try again later, or grade yourself below.'
+        'Groq rate limit reached. Try again later.'
       );
     }
     throw new AsrError(
@@ -218,52 +113,28 @@ async function transcribeWithGroq(form: FormData, apiKey: string): Promise<strin
   return transcript;
 }
 
-/**
- * Transcribes a recorded ayah with Groq Whisper.
- *
- * Native: sends the recording URI as multipart form data.
- * Web: tries the same Groq request first, then falls back to the browser's
- * speech recognition when Groq is unavailable (for example due to CORS).
- */
-export async function transcribe(
-  recording: RecordingInput,
-  targetAyahText: string
-): Promise<string> {
-  if ('blob' in recording && recording.blob.size === 0) {
-    throw new AsrError('too-short', TOO_SHORT_MESSAGE);
+/** Throws what would stop a check, so the reader hears it before reciting. */
+export function assertCanTranscribe(): void {
+  const { groqKey, canUseQuota } = useAsrStore.getState();
+  if (!groqKey.trim()) throw new AsrError('missing-key', MISSING_KEY_MESSAGE);
+  if (!canUseQuota()) {
+    throw new AsrError('quota', `Daily limit reached (${DAILY_ASR_QUOTA} checks a day)`);
   }
+}
+
+/**
+ * Transcribes a recitation with Groq Whisper. Sends the recording URI on
+ * native and the recorded blob on web.
+ */
+export async function transcribe(recording: RecordingInput): Promise<string> {
   if ('blob' in recording && recording.blob.size < 1000) {
     throw new AsrError('too-short', TOO_SHORT_MESSAGE);
   }
 
-  const form = buildFormData(recording, targetAyahText);
-  const store = useAsrStore.getState();
-  const apiKey = store.groqKey.trim();
+  assertCanTranscribe();
 
-  if (apiKey) {
-    if (!store.canUseQuota()) {
-      if (Platform.OS !== 'web') {
-        throw new AsrError(
-          'quota',
-          `Daily word-check limit reached (${DAILY_ASR_QUOTA}/day). Grade yourself below or try again tomorrow.`
-        );
-      }
-      return recognizeWithBrowser();
-    }
-
-    try {
-      const transcript = await transcribeWithGroq(form, apiKey);
-      useAsrStore.getState().recordCheck();
-      return transcript;
-    } catch (error) {
-      // On the web Groq can fail because of CORS; use the browser fallback.
-      if (Platform.OS !== 'web') throw error;
-    }
-  }
-
-  if (Platform.OS !== 'web') {
-    throw new AsrError('missing-key', MISSING_KEY_MESSAGE);
-  }
-
-  return recognizeWithBrowser();
+  const { groqKey, recordCheck } = useAsrStore.getState();
+  const transcript = await transcribeWithGroq(buildFormData(recording), groqKey.trim());
+  recordCheck();
+  return transcript;
 }

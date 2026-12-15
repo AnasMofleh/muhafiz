@@ -128,3 +128,38 @@ export async function shareText(text: string): Promise<ShareResult> {
     return { method: 'error', message: 'Could not open the share sheet.' };
   }
 }
+
+const VOICE_EXTENSIONS: Record<string, string> = {
+  'audio/mp4': 'm4a',
+  'audio/ogg': 'ogg',
+  'audio/webm': 'weba',
+};
+
+/**
+ * Send a recording as a file (web). Opens the share sheet, where the reader
+ * picks WhatsApp; browsers that cannot share files download it instead.
+ */
+export async function shareVoiceNote(
+  blob: Blob,
+  name: string
+): Promise<'shared' | 'downloaded' | 'dismissed'> {
+  const file = new File([blob], `${name}.${VOICE_EXTENSIONS[blob.type] ?? 'm4a'}`, {
+    type: blob.type,
+  });
+  if (navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file] });
+      return 'shared';
+    } catch (error) {
+      if (error instanceof Error && error.name === 'AbortError') return 'dismissed';
+      // Some desktop browsers offer sharing but fail at it: download instead.
+    }
+  }
+  const url = URL.createObjectURL(file);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = file.name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  return 'downloaded';
+}

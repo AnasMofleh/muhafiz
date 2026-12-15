@@ -16,14 +16,11 @@ import {
   gradeCardReview,
   gradeErrorMapping,
   nextAyahRef,
-  pickDueCard,
   type CardRow,
 } from '@/lib/modes';
 import { useT } from '@/lib/i18n';
-import { loadSectionQueue, shuffle } from '@/lib/practice-queue';
-import { useSettings } from '@/store/settings';
+import { loadSessionCards, shuffle, useSessionRange } from '@/lib/practice-session';
 import { useAyahAudio } from '@/lib/use-ayah-audio';
-import { PracticeOptions } from '@/components/practice-options';
 
 type IconName = ComponentProps<typeof Ionicons>['name'];
 type QuizType = 'next' | 'blank' | 'order' | 'listen';
@@ -42,7 +39,7 @@ interface PoolAyah {
   ayah: number;
   uthmani: string;
   simple: string;
-  /** Owning FSRS card key ('' for distractor-only seed ayahs). */
+  /** Owning FSRS card key ('' for ayahs outside the session: wrong options only). */
   cardKey: string;
 }
 
@@ -107,7 +104,7 @@ function refKey(ref: AyahRef): string {
 }
 
 async function buildPool(cards: CardRow[]): Promise<PoolAyah[]> {
-  const surahNumbers = [...new Set(cards.map((card) => card.surah))].slice(0, 5);
+  const surahNumbers = [...new Set(cards.map((card) => card.surah))];
   const pool: PoolAyah[] = [];
 
   for (const number of surahNumbers) {
@@ -150,14 +147,17 @@ async function buildPool(cards: CardRow[]): Promise<PoolAyah[]> {
   return pool;
 }
 
+/** Session ayahs whose following ayah is in the session too. */
+function withNextInSession(pool: PoolAyah[], byRef: Map<string, PoolAyah>): PoolAyah[] {
+  return pool.filter((item) => {
+    const next = nextAyahRef(item);
+    return item.cardKey !== '' && next !== null && Boolean(byRef.get(refKey(next))?.cardKey);
+  });
+}
+
 function buildNextQuestions(pool: PoolAyah[]): NextQuestion[] {
   const byRef = new Map(pool.map((item) => [refKey(item), item]));
-  const candidates = shuffle(
-    pool.filter((item) => {
-      const next = nextAyahRef(item);
-      return next !== null && byRef.has(refKey(next));
-    })
-  );
+  const candidates = shuffle(withNextInSession(pool, byRef));
   const allTexts = pool.map((item) => item.uthmani);
   const questions: NextQuestion[] = [];
   const used = new Set<string>();
@@ -191,7 +191,9 @@ function buildNextQuestions(pool: PoolAyah[]): NextQuestion[] {
 
 function buildBlankQuestions(pool: PoolAyah[]): BlankQuestion[] {
   const candidates = shuffle(
-    pool.filter((item) => item.uthmani.split(/\s+/).filter(Boolean).length >= 3)
+    pool.filter(
+      (item) => item.cardKey !== '' && item.uthmani.split(/\s+/).filter(Boolean).length >= 3
+    )
   );
   const allWords = pool.flatMap((item) =>
     item.uthmani.split(/\s+/).filter((word) => word.length > 1)
@@ -231,28 +233,28 @@ function buildBlankQuestions(pool: PoolAyah[]): BlankQuestion[] {
 }
 
 function buildOrderQuestions(pool: PoolAyah[]): OrderQuestion[] {
-  const bySurah = new Map<number, PoolAyah[]>();
+  // Runs of consecutive session ayahs (the pool is in mushaf order per surah).
+  const runs: PoolAyah[][] = [];
   for (const item of pool) {
-    const list = bySurah.get(item.surah);
-    if (list) list.push(item);
-    else bySurah.set(item.surah, [item]);
+    if (item.cardKey === '') continue;
+    const run = runs[runs.length - 1];
+    const previous = run?.[run.length - 1];
+    if (run && previous?.surah === item.surah && previous.ayah + 1 === item.ayah) run.push(item);
+    else runs.push([item]);
   }
 
   const questions: OrderQuestion[] = [];
   const usedSegments = new Set<string>();
 
-  for (const surahNumber of shuffle([...bySurah.keys()])) {
+  for (const run of shuffle(runs)) {
     if (questions.length >= 4) break;
-    const ayahs = bySurah.get(surahNumber);
-    if (!ayahs) continue;
-    const sorted = [...ayahs].sort((a, b) => a.ayah - b.ayah);
-    if (sorted.length < 4) continue;
+    if (run.length < 4) continue;
 
-    const length = Math.min(5, sorted.length);
+    const length = Math.min(5, run.length);
     for (let attempt = 0; attempt < 8 && questions.length < 4; attempt += 1) {
-      const start = Math.floor(Math.random() * (sorted.length - length + 1));
-      const segment = sorted.slice(start, start + length);
-      const signature = `${surahNumber}:${segment[0].ayah}-${segment[segment.length - 1].ayah}`;
+      const start = Math.floor(Math.random() * (run.length - length + 1));
+      const segment = run.slice(start, start + length);
+      const signature = `${segment[0].surah}:${segment[0].ayah}-${segment[segment.length - 1].ayah}`;
       if (usedSegments.has(signature)) continue;
       usedSegments.add(signature);
 
@@ -273,20 +275,8 @@ function buildOrderQuestions(pool: PoolAyah[]): OrderQuestion[] {
 
 function buildListenQuestions(pool: PoolAyah[]): ListenQuestion[] {
   const byRef = new Map(pool.map((item) => [refKey(item), item]));
-  const candidates = shuffle(
-    pool.filter((item) => {
-      const next = nextAyahRef(item);
-      return next !== null && byRef.has(refKey(next));
-    })
-  );
-
-  const nextTexts: string[] = [];
-  for (const candidate of candidates) {
-    const next = nextAyahRef(candidate);
-    if (!next) continue;
-    const item = byRef.get(refKey(next));
-    if (item) nextTexts.push(item.uthmani);
-  }
+  const candidates = shuffle(withNextInSession(pool, byRef));
+  const allTexts = pool.map((item) => item.uthmani);
 
   const questions: ListenQuestion[] = [];
   const used = new Set<string>();
@@ -300,7 +290,7 @@ function buildListenQuestions(pool: PoolAyah[]): ListenQuestion[] {
     const nextItem = byRef.get(refKey(next));
     if (!nextItem) continue;
 
-    const distractors = uniqueTexts(nextTexts, [nextItem.uthmani], 3);
+    const distractors = uniqueTexts(allTexts, [nextItem.uthmani, item.uthmani], 3);
     if (distractors.length < 3) continue;
 
     used.add(key);
@@ -341,7 +331,7 @@ export default function QuizScreen() {
   const isDark = useColorScheme() === 'dark';
   const router = useRouter();
   const { playAyah, playing } = useAyahAudio();
-  const { flashcardSection, flashcardSurah, flashcardJuz, flashcardRandom } = useSettings();
+  const range = useSessionRange();
 
   const [cards, setCards] = useState<CardRow[]>([]);
   const [pool, setPool] = useState<PoolAyah[]>([]);
@@ -356,7 +346,6 @@ export default function QuizScreen() {
   const [orderPicks, setOrderPicks] = useState<number[]>([]);
   const [orderWrong, setOrderWrong] = useState<number[]>([]);
   const [finished, setFinished] = useState(false);
-  const [xpEarned, setXpEarned] = useState(0);
   const [newBadges, setNewBadges] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -383,12 +372,10 @@ export default function QuizScreen() {
     let active = true;
     (async () => {
       try {
-        // Same section/order settings as Flashcards.
-        const { flashcardSection, flashcardSurah, flashcardJuz, flashcardRandom } =
-          useSettings.getState();
-        let loaded = await loadSectionQueue(flashcardSection, flashcardSurah, flashcardJuz);
-        if (flashcardRandom) loaded = shuffle(loaded);
-        loaded = loaded.slice(0, 8);
+        // A chosen range is sampled, so every quiz on it is a new one; the plan
+        // keeps its order (lesson first).
+        const queue = await loadSessionCards(range);
+        const loaded = (range ? shuffle(queue) : queue).slice(0, 8);
         const builtPool = loaded.length > 0 ? await buildPool(loaded) : [];
         if (!active) return;
         setCards(loaded);
@@ -404,8 +391,7 @@ export default function QuizScreen() {
     return () => {
       active = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [flashcardSection, flashcardSurah, flashcardJuz, flashcardRandom]);
+  }, [range]);
 
   const question = questions[index] ?? null;
 
@@ -422,7 +408,6 @@ export default function QuizScreen() {
       setOrderPicks([]);
       setOrderWrong([]);
       setFinished(false);
-      setXpEarned(0);
       setNewBadges([]);
       setAnsweredByCard({});
       setError(null);
@@ -486,8 +471,6 @@ export default function QuizScreen() {
       try {
         // Grade every card that had answered questions, each with its own
         // error rate — never one aggregate grade on an arbitrary card.
-        let xp = 0;
-        let gradedCount = 0;
         const byKey = new Map(cards.map((card) => [card.unitKey, card]));
         for (const [cardKey, stats] of Object.entries(answeredByCard)) {
           if (stats.answered <= 0) continue;
@@ -500,30 +483,13 @@ export default function QuizScreen() {
             mode: 'quiz',
             errorCount: stats.errors,
           });
-          xp += result.xp;
-          gradedCount += 1;
           setCards((previous) =>
             previous.map((item) => (item.unitKey === result.card.unitKey ? result.card : item))
           );
         }
-        if (gradedCount === 0) {
-          // Nothing quizzed belongs to a card (e.g. distractor-only pool):
-          // fall back to the old single-card path so XP still lands.
-          const card = pickDueCard(cards);
-          if (card) {
-            const result = await gradeCardReview({
-              card,
-              rating: gradeErrorMapping(Math.min(1, finalErrors / Math.max(1, questions.length))),
-              mode: 'quiz',
-              errorCount: finalErrors,
-            });
-            xp = result.xp;
-          }
-        }
 
         setCorrectCount(finalCorrect);
         setErrors(finalErrors);
-        setXpEarned(xp);
         setFinished(true);
         try {
           setNewBadges(await checkBadges(await getBadgeState()));
@@ -537,7 +503,7 @@ export default function QuizScreen() {
         setBusy(false);
       }
     },
-    [answeredByCard, cards, questions.length]
+    [answeredByCard, cards]
   );
 
   const goNext = useCallback(() => {
@@ -733,8 +699,8 @@ export default function QuizScreen() {
             <ThemedText style={styles.scoreLine}>
               {correctCount} / {questions.length} correct
             </ThemedText>
-            <ThemedText style={styles.xpLine} themeColor="textSecondary">
-              +{xpEarned} XP · {errors} {errors === 1 ? 'error' : 'errors'}
+            <ThemedText style={styles.errorLine} themeColor="textSecondary">
+              {errors} {errors === 1 ? 'error' : 'errors'}
             </ThemedText>
             {newBadges.length > 0 ? (
               <View style={[styles.badgeCard, { backgroundColor: theme.backgroundElement }]}>
@@ -775,8 +741,6 @@ export default function QuizScreen() {
         <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
           {typeTabs}
 
-          <PracticeOptions />
-
           {error ? (
             <View style={[styles.errorCard, { backgroundColor: theme.backgroundElement }]}>
               <ThemedText style={styles.errorText} themeColor="textSecondary">
@@ -794,10 +758,12 @@ export default function QuizScreen() {
               />
               <ThemedText style={styles.emptyTitle}>Not enough ayahs for this quiz</ThemedText>
               <ThemedText style={styles.emptyBody} themeColor="textSecondary">
-                Learn a few more ayahs, or try Flashcards and Scratch to build your first cards.
+                Choose a longer passage, try another quiz type, or train it with Flashcards.
               </ThemedText>
               <Pressable
-                onPress={() => router.replace('/practice/flashcards')}
+                onPress={() =>
+                  router.replace({ pathname: '/practice/flashcards', params: { ...range } })
+                }
                 style={[styles.primaryBtn, { backgroundColor: Brand.emerald }]}
                 accessibilityRole="button"
                 accessibilityLabel="Open flashcards"
@@ -1224,7 +1190,7 @@ const styles = StyleSheet.create({
   },
   summaryTitle: { fontSize: 24, fontWeight: 700, marginTop: Spacing.two },
   scoreLine: { fontSize: 20, fontWeight: 700 },
-  xpLine: { fontSize: 14, textAlign: 'center' },
+  errorLine: { fontSize: 14, textAlign: 'center' },
   badgeCard: {
     borderRadius: 14,
     padding: Spacing.three,

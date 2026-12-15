@@ -4,76 +4,63 @@ import { useEffect, useMemo, useState } from 'react';
 import { Linking, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { MushafText } from '@/components/mushaf-text';
 import { IslamicScreen, ScreenHeader } from '@/components/islamic/screen';
+import { MushafText } from '@/components/mushaf-text';
+import { RATING_KEYS } from '@/components/recite/teacher-card';
 import { ThemedText } from '@/components/themed-text';
 import { Brand, Spacing } from '@/constants/theme';
 import { getSurah } from '@/data/quran';
 import type { SurahData } from '@/data/types';
-import { useColorScheme } from '@/hooks/use-color-scheme';
 import { useTheme } from '@/hooks/use-theme';
 import { useT } from '@/lib/i18n';
 import {
-  buildGradingResult,
+  gradingResultLink,
   parseGradingRequest,
   type GradingRequest,
 } from '@/lib/grading-links';
-import { shareText, waLink } from '@/lib/share';
+import { APP_URL, shareText, waLink } from '@/lib/share';
 import { useSettings } from '@/store/settings';
 import type { Rating } from '@/lib/scheduler';
 
-const RATINGS: { rating: Rating; label: string; short: string }[] = [
-  { rating: 1, label: 'Again', short: '1' },
-  { rating: 2, label: 'Hard', short: '2' },
-  { rating: 3, label: 'Good', short: '3' },
-  { rating: 4, label: 'Easy', short: '4' },
-];
+const RATINGS: Rating[] = [1, 2, 3, 4];
 
 export default function GradeScreen() {
   const theme = useTheme();
-  const isDark = useColorScheme() === 'dark';
   const t = useT();
   const { p } = useLocalSearchParams<{ p?: string }>();
   const { fontScale, mushafTextColor, mushafParchment } = useSettings();
 
   const [paste, setPaste] = useState('');
-  const [request, setRequest] = useState<GradingRequest | null>(null);
-  const [surah, setSurah] = useState<SurahData | null>(null);
+  const [pasted, setPasted] = useState<GradingRequest | null>(null);
+  const [loaded, setLoaded] = useState<SurahData | null>(null);
   const [ratings, setRatings] = useState<Record<number, Rating>>({});
-  const [resultText, setResultText] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [invalid, setInvalid] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
 
-  const loadRequest = (raw: string) => {
-    const parsed = parseGradingRequest(raw);
-    if (!parsed) {
-      setError(t('grade.invalid'));
-      return;
-    }
-    setRequest(parsed);
+  const linked = useMemo(() => (p ? parseGradingRequest(p) : null), [p]);
+  const request = pasted ?? linked;
+  const showInvalid = invalid || (!!p && !linked);
+  const surah = request && loaded?.number === request.surah ? loaded : null;
+
+  const loadPasted = () => {
+    const parsed = parseGradingRequest(paste);
+    setInvalid(!parsed);
+    if (!parsed) return;
+    setPasted(parsed);
     setRatings({});
-    setResultText(null);
-    setError(null);
   };
 
+  const surahNumber = request?.surah;
   useEffect(() => {
-    if (p) loadRequest(p);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [p]);
-
-  useEffect(() => {
-    if (!request) {
-      setSurah(null);
-      return;
-    }
-    let cancelled = false;
-    getSurah(request.surah).then((data) => {
-      if (!cancelled) setSurah(data ?? null);
+    if (surahNumber === undefined) return;
+    let active = true;
+    void getSurah(surahNumber).then((data) => {
+      if (active) setLoaded(data ?? null);
     });
     return () => {
-      cancelled = true;
+      active = false;
     };
-  }, [request]);
+  }, [surahNumber]);
 
   const ayahs = useMemo(() => {
     if (!surah || !request) return [];
@@ -82,22 +69,20 @@ export default function GradeScreen() {
     );
   }, [surah, request]);
 
-  const buildResult = () => {
-    if (!request) return;
-    const text = buildGradingResult(request, ratings);
-    setResultText(text);
-  };
+  const resultText = request
+    ? `${t('grade.resultMessage')}\n${gradingResultLink(request, ratings, APP_URL)}`
+    : '';
 
-  const handleShare = async (text: string) => {
-    const result = await shareText(text);
+  const handleShare = async () => {
+    const result = await shareText(resultText);
     if (result.message) setFeedback(result.message);
   };
 
-  const handleWhatsApp = async (text: string) => {
+  const handleWhatsApp = async () => {
     try {
-      await Linking.openURL(waLink(text));
+      await Linking.openURL(waLink(resultText));
     } catch {
-      await handleShare(text);
+      await handleShare();
     }
   };
 
@@ -131,16 +116,16 @@ export default function GradeScreen() {
                 testID="grade-paste-input"
               />
               <Pressable
-                onPress={() => loadRequest(paste.trim())}
+                onPress={loadPasted}
                 style={[styles.primaryBtn, { backgroundColor: Brand.emerald }]}
                 accessibilityRole="button"
                 accessibilityLabel={t('grade.applyBtn')}
                 testID="grade-load">
                 <ThemedText style={styles.primaryBtnText}>{t('grade.applyBtn')}</ThemedText>
               </Pressable>
-              {error ? (
+              {showInvalid ? (
                 <ThemedText type="small" style={styles.errorText}>
-                  {error}
+                  {t('grade.invalid')}
                 </ThemedText>
               ) : null}
             </View>
@@ -171,7 +156,8 @@ export default function GradeScreen() {
                     {t('grade.ayahLabel', { n: ayah.number })}
                   </ThemedText>
                   <View style={styles.ratingRow}>
-                    {RATINGS.map(({ rating, label }) => {
+                    {RATINGS.map((rating) => {
+                      const label = t(RATING_KEYS[rating]);
                       const selected = ratings[ayah.number] === rating;
                       return (
                         <Pressable
@@ -202,44 +188,24 @@ export default function GradeScreen() {
                 </View>
               ))}
 
-              <Pressable
-                onPress={buildResult}
-                style={[styles.primaryBtn, { backgroundColor: Brand.goldDark }]}
-                accessibilityRole="button"
-                accessibilityLabel={t('grade.buildResult')}
-                testID="grade-build-result">
-                <Ionicons name="link-outline" size={18} color="#fff" />
-                <ThemedText style={styles.primaryBtnText}>{t('grade.buildResult')}</ThemedText>
-              </Pressable>
-
-              {resultText ? (
-                <View style={[styles.card, { backgroundColor: theme.backgroundElement }]}>
-                  <ThemedText type="smallBold">{t('grade.resultReady')}</ThemedText>
-                  <ThemedText type="small" themeColor="textSecondary" style={styles.resultText}>
-                    {resultText}
-                  </ThemedText>
-                  <View style={styles.resultActions}>
-                    <Pressable
-                      onPress={() => void handleShare(resultText)}
-                      style={[styles.secondaryBtn, { borderColor: theme.backgroundSelected }]}
-                      accessibilityRole="button"
-                      accessibilityLabel={t('grade.copyResult')}
-                      testID="grade-copy-result">
-                      <Ionicons name="copy-outline" size={16} color={theme.text} />
-                      <ThemedText type="smallBold">{t('grade.copyResult')}</ThemedText>
-                    </Pressable>
-                    <Pressable
-                      onPress={() => void handleWhatsApp(resultText)}
-                      style={[styles.secondaryBtn, { borderColor: theme.backgroundSelected }]}
-                      accessibilityRole="button"
-                      accessibilityLabel={t('grade.shareResult')}
-                      testID="grade-share-wa">
-                      <Ionicons name="logo-whatsapp" size={16} color={Brand.emerald} />
-                      <ThemedText type="smallBold">{t('grade.shareResult')}</ThemedText>
-                    </Pressable>
-                  </View>
-                </View>
-              ) : null}
+              <View style={styles.resultActions}>
+                <Pressable
+                  onPress={() => void handleWhatsApp()}
+                  style={[styles.primaryBtn, styles.grow, { backgroundColor: Brand.emerald }]}
+                  accessibilityRole="button"
+                  testID="grade-share-wa">
+                  <Ionicons name="logo-whatsapp" size={18} color="#fff" />
+                  <ThemedText style={styles.primaryBtnText}>{t('grade.shareResult')}</ThemedText>
+                </Pressable>
+                <Pressable
+                  onPress={() => void handleShare()}
+                  style={[styles.secondaryBtn, { borderColor: theme.backgroundSelected }]}
+                  accessibilityRole="button"
+                  testID="grade-copy-result">
+                  <Ionicons name="copy-outline" size={16} color={theme.text} />
+                  <ThemedText type="smallBold">{t('grade.copyResult')}</ThemedText>
+                </Pressable>
+              </View>
 
               {feedback ? (
                 <ThemedText type="small" style={{ color: Brand.emerald }}>
@@ -293,8 +259,8 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     paddingVertical: Spacing.two,
   },
-  resultText: { fontSize: 12, lineHeight: 17 },
-  resultActions: { flexDirection: 'row', gap: Spacing.two },
+  grow: { flexGrow: 1 },
+  resultActions: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.two },
   secondaryBtn: {
     flex: 1,
     flexDirection: 'row',

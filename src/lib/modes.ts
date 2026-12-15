@@ -12,7 +12,6 @@ import * as db from '@/lib/db';
 import {
   localDateKey,
   type CardRow,
-  type PlanDayRow,
   type PlanRow,
 } from '@/lib/db';
 import {
@@ -21,7 +20,6 @@ import {
   makeCardRow,
   parseUnitKey,
   scheduleCard,
-  unitKeyFor,
   type Rating,
 } from '@/lib/scheduler';
 import { xpForRating } from '@/lib/xp';
@@ -40,20 +38,11 @@ export const GRADE_LABELS: Record<Rating, string> = {
 // Small pure helpers
 // ---------------------------------------------------------------------------
 
-/** Earliest-due card in a queue (falls back to the first card). */
-export function pickDueCard(cards: CardRow[]): CardRow | null {
-  if (cards.length === 0) return null;
-  const now = Date.now();
-  const due = cards.filter((card) => card.due <= now);
-  const pool = due.length > 0 ? due : cards;
-  return [...pool].sort((a, b) => a.due - b.due)[0] ?? null;
-}
-
 /** Human line shown on a completed session card. */
-export function sessionSummary(cardsDone: number, xp: number): string {
+export function sessionSummary(cardsDone: number): string {
   if (cardsDone <= 0) return 'No cards reviewed yet.';
   const noun = cardsDone === 1 ? 'card' : 'cards';
-  return `${cardsDone} ${noun} reviewed · +${xp} XP earned`;
+  return `${cardsDone} ${noun} reviewed`;
 }
 
 /** Error-rate -> FSRS grade mapping (re-exported for screens and tests). */
@@ -141,95 +130,94 @@ export async function loadDefaultQueue(limit = 10): Promise<CardRow[]> {
     .slice(0, limit);
 }
 
-export interface TodaySession {
+export interface PlanSession {
   plan: PlanRow | null;
-  day: PlanDayRow | null;
-  cards: CardRow[];
-  sabaqCount: number;
-  sabqiCount: number;
-  manzilCount: number;
-}
-
-function cardKindFor(kind: string): string {
-  return kind === 'sabqi' || kind === 'manzil' ? kind : 'sabaq';
-}
-
-function addUniqueKey(keys: string[], key: string): void {
-  if (!keys.includes(key)) keys.push(key);
+  /** New-lesson units that have not been practiced yet. */
+  lesson: CardRow[];
+  /** Revision units still open today, SABQI and MANZIL interleaved. */
+  review: CardRow[];
+  /** True when today's work is done and comes back as a repeat. */
+  repeat: boolean;
 }
 
 /**
- * The "today's session" queue: SABAQ chunks first, then the SABQI/MANZIL
- * revision blocks interleaved, with any extra due cards appended.
+ * Where the plan currently stands: the part of today's plan day that has not
+ * been practiced yet, lesson first. Once everything is done the whole day
+ * comes back, so there is always something to train.
+ *
+ * Read-only for cards: looking at a session must not mark its lesson as
+ * started, because the plan engine moves past every unit that has a card.
+ * Units are stored when they are graded or recited (markCardPracticed).
  */
-export async function loadTodaySession(limit = 20): Promise<TodaySession> {
+export async function loadPlanSession(limit = 20): Promise<PlanSession> {
   await db.ensureDb();
   const plan = await db.getActivePlan();
-  if (!plan) {
-    return {
-      plan: null,
-      day: null,
-      cards: await loadDefaultQueue(limit),
-      sabaqCount: 0,
-      sabqiCount: 0,
-      manzilCount: 0,
-    };
-  }
+  if (!plan) return { plan: null, lesson: [], review: [], repeat: false };
 
   const day = await generatePlanDay(plan, localDateKey());
-  const keys: string[] = [];
-  const kinds = new Map<string, string>();
+  const reviewKeys = [...new Set(interleave(day.sabqi, day.manzil))].filter(
+    (key) => !day.sabaq.includes(key)
+  );
+  const dayKeys = [...day.sabaq, ...reviewKeys];
+  const stored = new Map((await db.getCardsByKeys(dayKeys)).map((card) => [card.unitKey, card]));
+  const rowsFor = (keys: string[], kindOf: (key: string) => string): CardRow[] =>
+    keys.flatMap((key) => {
+      const card = stored.get(key);
+      if (card) return [card];
+      const unit = parseUnitKey(key);
+      return unit
+        ? [makeCardRow(unit.surah, unit.startAyah, unit.endAyah, plan.id, kindOf(key))]
+        : [];
+    });
 
-  for (const key of day.sabaq) {
-    addUniqueKey(keys, key);
-    kinds.set(key, 'sabaq');
-  }
-  for (const key of interleave(day.sabqi, day.manzil)) {
-    addUniqueKey(keys, key);
-    if (!kinds.has(key)) {
-      const inSabqi = day.sabqi.includes(key);
-      kinds.set(key, inSabqi ? 'sabqi' : 'manzil');
-    }
-  }
+  const lesson = rowsFor(day.sabaq, () => 'sabaq');
+  const otherDue = (await db.getDueCards(Date.now())).filter(
+    (card) => !dayKeys.includes(card.unitKey)
+  );
+  const review = [
+    ...rowsFor(reviewKeys, (key) => (day.sabqi.includes(key) ? 'sabqi' : 'manzil')),
+    ...otherDue,
+  ];
 
-  const cards: CardRow[] = [];
-  for (const key of keys) {
-    if (cards.length >= limit) break;
-    let card = await db.getCard(key);
-    if (!card) {
-      const parsed = parseUnitKey(key);
-      if (!parsed) continue;
-      card = makeCardRow(
-        parsed.surah,
-        parsed.startAyah,
-        parsed.endAyah,
-        plan.id,
-        cardKindFor(kinds.get(key) ?? 'sabaq')
-      );
-      await db.upsertCard(card);
-    }
-    cards.push(card);
-  }
+  const midnight = new Date().setHours(0, 0, 0, 0);
+  const openLesson = lesson.filter((card) => card.lastReview === null);
+  const openReview = review.filter((card) => (card.lastReview ?? 0) < midnight);
 
-  const due = await db.getDueCards(Date.now());
-  for (const card of due) {
-    if (cards.length >= limit) break;
-    if (!keys.includes(card.unitKey)) cards.push(card);
+  if (openLesson.length + openReview.length > 0) {
+    return {
+      plan,
+      lesson: openLesson,
+      review: openReview.slice(0, limit - openLesson.length),
+      repeat: false,
+    };
   }
+  if (lesson.length + review.length > 0) {
+    return { plan, lesson, review: review.slice(0, limit - lesson.length), repeat: true };
+  }
+  // The goal is complete and nothing is due: replay the latest reviews.
+  return { plan, lesson: [], review: await loadDefaultQueue(limit), repeat: true };
+}
 
-  return {
-    plan,
-    day,
-    cards: cards.slice(0, limit),
-    sabaqCount: day.sabaq.length,
-    sabqiCount: day.sabqi.length,
-    manzilCount: day.manzil.length,
-  };
+/**
+ * Record that a unit was recited without grading it. The plan moves past it;
+ * its FSRS schedule stays untouched, so it still comes back for revision.
+ */
+export async function markCardPracticed(card: CardRow, at = Date.now()): Promise<void> {
+  const stored = await db.getCard(card.unitKey);
+  await db.upsertCard({ ...(stored ?? card), lastReview: at });
 }
 
 // ---------------------------------------------------------------------------
 // Grading pipeline
 // ---------------------------------------------------------------------------
+
+/**
+ * Review modes for reciting by voice: checked by the app, or evaluated by
+ * another person. Only these earn XP: self-graded and quiz reviews schedule
+ * cards and keep the streak, nothing more.
+ */
+export const VOICE_MODE = 'recite-voice';
+export const EVALUATION_MODE = 'recite-shared';
 
 export interface GradeResult {
   xp: number;
@@ -238,7 +226,7 @@ export interface GradeResult {
 
 /**
  * Grade one card: schedule it with FSRS, persist the card, append the review
- * log and award XP. `db.addReviewLog` also mirrors XP into the ledger and
+ * log and award XP (voice modes only). `db.addReviewLog` also mirrors XP into the ledger and
  * registers the daily streak activity, so we do not call those twice.
  */
 export async function gradeCardReview(input: {
@@ -250,7 +238,8 @@ export async function gradeCardReview(input: {
 }): Promise<GradeResult> {
   const at = input.at ?? Date.now();
   const errorCount = Math.max(0, Math.round(input.errorCount ?? 0));
-  const xp = xpForRating(input.rating, errorCount);
+  const earnsXp = input.mode === VOICE_MODE || input.mode === EVALUATION_MODE;
+  const xp = earnsXp ? xpForRating(input.rating, errorCount) : 0;
   const scheduled = await scheduleCard(input.card, input.rating, at);
 
   await db.upsertCard(scheduled);
@@ -285,35 +274,4 @@ export async function getProgressSummary(): Promise<{
   }
 
   return { mastered, learning, reviewing };
-}
-
-/**
- * Grade a range of ayahs through the canonical FSRS path (used by Recite
- * self-grading and shared sheikh/friend grading results). Each ayah finds or
- * creates its covering card, so recite reviews land in the same due queue as
- * the practice modes.
- */
-export async function gradeAyahRange(
-  surah: number,
-  fromAyah: number,
-  toAyah: number,
-  ratings: Record<number, Rating>,
-  mode = 'recite'
-): Promise<{ count: number; xp: number }> {
-  await db.ensureDb();
-  const cards = await db.getCardsForSurah(surah);
-  let count = 0;
-  let xp = 0;
-  for (let ayah = fromAyah; ayah <= toAyah; ayah += 1) {
-    const rating = ratings[ayah];
-    if (!rating) continue;
-    let card = cards.find((c) => c.startAyah <= ayah && c.endAyah >= ayah);
-    if (!card) {
-      card = await db.getOrCreateCard(unitKeyFor(surah, ayah, ayah));
-    }
-    const graded = await gradeCardReview({ card, rating, mode, errorCount: 0 });
-    xp += graded.xp;
-    count += 1;
-  }
-  return { count, xp };
 }

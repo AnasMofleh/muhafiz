@@ -1,6 +1,6 @@
 // Builds the bundled Quran data from the alquran.cloud API (Tanzil texts).
 // Produces:
-//   assets/data/quran/index.json          — surah metadata, prefix sums, juz starts
+//   assets/data/quran/index.json          — surah metadata, prefix sums, juz + page starts
 //   assets/data/quran/surah-XXX.json      — per-surah ayahs (Uthmani + Imlaei texts)
 //   src/data/surah-map.ts                 — generated async lazy loader (code-split per surah)
 // Run: node scripts/build-quran-data.mjs
@@ -83,7 +83,7 @@ if (surahsU.length !== 114 || surahsS.length !== 114) {
 fs.rmSync(STAGING_DIR, { recursive: true, force: true });
 fs.mkdirSync(STAGING_DIR, { recursive: true });
 
-const index = { surahs: [], ayahCount: 0, wordCount: 0, surahPrefix: [0], juzStarts: [] };
+const index = { surahs: [], ayahCount: 0, wordCount: 0, surahPrefix: [0], juzStarts: [], pageStarts: [] };
 let globalAyahs = 0;
 let globalWords = 0;
 let sajdaCount = 0;
@@ -139,11 +139,14 @@ for (let i = 0; i < 114; i++) {
   globalAyahs += ayahs.length;
   globalWords += totalWords;
 
-  // Record juz boundaries: first ayah (by global number) of each juz.
+  // Record juz + page boundaries: first ayah (by global number) of each.
   for (const a of ayahs) {
     const juz = a.juz;
     if (!index.juzStarts[juz - 1]) {
       index.juzStarts[juz - 1] = globalAyahNumber(index, number, a.number);
+    }
+    if (!index.pageStarts[a.page - 1]) {
+      index.pageStarts[a.page - 1] = globalAyahNumber(index, number, a.number);
     }
   }
 
@@ -156,6 +159,9 @@ for (let i = 0; i < 114; i++) {
 if (globalAyahs !== 6236) throw new Error(`Expected 6236 ayahs, got ${globalAyahs}`);
 if (index.juzStarts.length !== 30 || index.juzStarts.some((n) => !n)) {
   throw new Error(`Bad juz boundaries: ${index.juzStarts.length} found`);
+}
+if (index.pageStarts.length !== 604 || Array.from(index.pageStarts).some((n, i, all) => !n || (i > 0 && n <= all[i - 1]))) {
+  throw new Error(`Bad page boundaries: ${index.pageStarts.length} found`);
 }
 if (sajdaCount !== 15) throw new Error(`Expected 15 sajda ayahs, got ${sajdaCount}`);
 for (let n = 1; n <= 114; n++) {

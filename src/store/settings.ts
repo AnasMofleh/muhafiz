@@ -12,7 +12,8 @@ export type AppLanguage = 'en' | 'sv' | 'ar';
 export type AppTheme = 'system' | 'light' | 'dark';
 export type MushafLayout = 'lines' | 'flow' | 'pages';
 export type MushafTextColor = 'classic' | 'green' | 'gold' | 'teal';
-export type FlashcardSection = 'today' | 'surah' | 'juz' | 'learned';
+/** One level per juz, surah or mushaf page on the Path journey map. */
+export type JourneyUnit = 'juz' | 'surah' | 'page';
 
 export interface ReminderSlot {
   enabled: boolean;
@@ -43,10 +44,10 @@ interface SettingsState {
   /** Show the translation under each ayah in the verse-by-verse reader. */
   showTranslation: boolean;
 
+  // Path
+  journeyUnit: JourneyUnit;
+
   // Flashcards
-  flashcardSection: FlashcardSection;
-  flashcardSurah: number;
-  flashcardJuz: number;
   flashcardRandom: boolean;
 
   // Reminders (M3)
@@ -72,10 +73,8 @@ interface SettingsState {
   setMushafTextColor: (color: MushafTextColor) => void;
   setMushafParchment: (v: boolean) => void;
   setShowTranslation: (v: boolean) => void;
+  setJourneyUnit: (unit: JourneyUnit) => void;
 
-  setFlashcardSection: (section: FlashcardSection) => void;
-  setFlashcardSurah: (n: number) => void;
-  setFlashcardJuz: (n: number) => void;
   setFlashcardRandom: (v: boolean) => void;
 
   setRemindersEnabled: (v: boolean) => void;
@@ -107,9 +106,8 @@ export const useSettings = create<SettingsState>()(
       mushafParchment: false,
       showTranslation: true,
 
-      flashcardSection: 'today',
-      flashcardSurah: 1,
-      flashcardJuz: 30,
+      journeyUnit: 'juz',
+
       flashcardRandom: false,
 
       remindersEnabled: false,
@@ -133,10 +131,8 @@ export const useSettings = create<SettingsState>()(
       setMushafTextColor: (mushafTextColor) => set({ mushafTextColor }),
       setMushafParchment: (mushafParchment) => set({ mushafParchment }),
       setShowTranslation: (showTranslation) => set({ showTranslation }),
+      setJourneyUnit: (journeyUnit) => set({ journeyUnit }),
 
-      setFlashcardSection: (flashcardSection) => set({ flashcardSection }),
-      setFlashcardSurah: (flashcardSurah) => set({ flashcardSurah }),
-      setFlashcardJuz: (flashcardJuz) => set({ flashcardJuz }),
       setFlashcardRandom: (flashcardRandom) => set({ flashcardRandom }),
 
       setRemindersEnabled: (v) => set({ remindersEnabled: v }),

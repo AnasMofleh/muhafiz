@@ -4,11 +4,20 @@ import { useCallback, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { JuzMap, type JuzNode } from '@/components/islamic/juz-map';
+import { JourneyMap, type JourneyLevel } from '@/components/islamic/journey-map';
 import { Medallion } from '@/components/islamic/ornaments';
 import { IslamicScreen, ScreenHeader } from '@/components/islamic/screen';
 import { IslamicFonts, Jewel, Spacing } from '@/constants/theme';
-import { juzOfGlobal, juzRange, surahRange } from '@/data/juz';
+import {
+  JUZ_NAMES_AR,
+  juzOfGlobal,
+  juzRange,
+  pageOfGlobal,
+  pageRange,
+  surahOfGlobal,
+  surahRange,
+  surahShortNameAr,
+} from '@/data/juz';
 import { getIndex, globalAyahNumber } from '@/data/quran';
 import { useTheme } from '@/hooks/use-theme';
 import {
@@ -22,9 +31,22 @@ import {
 } from '@/lib/db';
 import { useT } from '@/lib/i18n';
 import { getGoalAyahCount, getPlanSurahs } from '@/lib/scheduler';
+import { useSettings, type JourneyUnit } from '@/store/settings';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const FORECAST_DAYS = 14;
+const PAGE_COUNT = 604;
+
+const UNITS: { id: JourneyUnit; labelKey: string; testIDPrefix: string }[] = [
+  { id: 'juz', labelKey: 'path.unitJuz', testIDPrefix: 'path-juz' },
+  { id: 'surah', labelKey: 'path.unitSurahs', testIDPrefix: 'path-surah-level' },
+  { id: 'page', labelKey: 'path.unitPages', testIDPrefix: 'path-page' },
+];
+
+/** Global-ayah range [start, end] of one journey level. */
+function unitRange(unit: JourneyUnit, id: number): [number, number] {
+  return unit === 'juz' ? juzRange(id) : unit === 'surah' ? surahRange(id) : pageRange(id);
+}
 
 interface StartedSurah {
   surah: number;
@@ -64,7 +86,17 @@ export default function PathScreen() {
   const [logs, setLogs] = useState<ReviewLogRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [selectedJuz, setSelectedJuz] = useState<number | null>(null);
+  const isArabic = useSettings((state) => state.language) === 'ar';
+  const unit = useSettings((state) => state.journeyUnit);
+  const setJourneyUnit = useSettings((state) => state.setJourneyUnit);
+  // The selection belongs to the unit it was made in, so switching unit clears it.
+  const [selection, setSelection] = useState<{ unit: JourneyUnit; id: number } | null>(null);
+  const selectedId = selection?.unit === unit ? selection.id : null;
+  const onSelectLevel = useCallback(
+    (id: number) =>
+      setSelection((prev) => (prev?.unit === unit && prev.id === id ? null : { unit, id })),
+    [unit]
+  );
 
   const refresh = useCallback(async () => {
     try {
@@ -129,23 +161,97 @@ export default function PathScreen() {
     return set;
   }, [goalRanges]);
 
-  const nodes = useMemo<JuzNode[]>(
-    () =>
-      Array.from({ length: 30 }, (_, i) => {
+  /** Ayahs of [s, e] that are inside the plan goal (all of them without a plan). */
+  const measure = useCallback(
+    (s: number, e: number) => {
+      const parts: [number, number][] = plan
+        ? goalRanges
+            .map(([gs, ge]) => [Math.max(s, gs), Math.min(e, ge)] as [number, number])
+            .filter(([a, b]) => b >= a)
+        : [[s, e]];
+      let size = 0;
+      let done = 0;
+      let touched = 0;
+      for (const [a, b] of parts) {
+        size += b - a + 1;
+        done += countRange(coverage.mastered, a, b);
+        touched += countRange(coverage.touched, a, b);
+      }
+      // First ayah of the range that is in the goal (names the level's surah).
+      const first = parts[0]?.[0] ?? s;
+      return { size, done, touched, first };
+    },
+    [plan, goalRanges, coverage]
+  );
+
+  // Journey levels for the chosen unit. Juz shows all 30 with the ones outside
+  // the plan dimmed; surahs and pages show only what the plan covers.
+  const levels = useMemo<JourneyLevel[]>(() => {
+    if (unit === 'juz') {
+      return Array.from({ length: 30 }, (_, i) => {
         const juz = i + 1;
         const [s, e] = juzRange(juz);
         const size = e - s + 1;
         const done = countRange(coverage.mastered, s, e);
         const touched = countRange(coverage.touched, s, e);
         const inPlan = plan ? planJuz.has(juz) : true;
-        const state: JuzNode['state'] =
+        const state: JourneyLevel['state'] =
           size > 0 && done >= size ? 'complete' : touched > 0 ? 'active' : inPlan ? 'idle' : 'outside';
-        return { juz, percent: pct(done, size), state };
-      }),
-    [coverage, plan, planJuz]
-  );
+        return { id: juz, label: t('path.juz', { n: juz }), sub: JUZ_NAMES_AR[juz - 1], percent: pct(done, size), state };
+      });
+    }
 
-  const currentJuz = plan ? juzOfGlobal(Math.min(plan.cursorGlobal, plan.goalEnd)) : null;
+    let ids: number[];
+    if (unit === 'surah') {
+      ids = plan ? getPlanSurahs(plan) : Array.from({ length: 114 }, (_, i) => i + 1);
+    } else if (plan) {
+      const pages = new Set<number>();
+      for (const [s, e] of goalRanges) {
+        for (let page = pageOfGlobal(s); page <= pageOfGlobal(e); page += 1) pages.add(page);
+      }
+      ids = [...pages].sort((a, b) => a - b);
+    } else {
+      ids = Array.from({ length: PAGE_COUNT }, (_, i) => i + 1);
+    }
+
+    return ids.map((id) => {
+      const [s, e] = unitRange(unit, id);
+      const { size, done, touched, first } = measure(s, e);
+      const state: JourneyLevel['state'] =
+        size > 0 && done >= size ? 'complete' : touched > 0 ? 'active' : 'idle';
+      if (unit === 'surah') {
+        const english = index.surahs[id - 1]?.englishName ?? '';
+        const arabic = surahShortNameAr(id);
+        return {
+          id,
+          label: isArabic ? arabic : english,
+          labelArabic: isArabic,
+          sub: isArabic ? english : arabic,
+          percent: pct(done, size),
+          state,
+        };
+      }
+      return {
+        id,
+        label: t('path.page', { n: id }),
+        sub: surahShortNameAr(surahOfGlobal(first)),
+        percent: pct(done, size),
+        state,
+      };
+    });
+  }, [unit, plan, planJuz, goalRanges, coverage, measure, index.surahs, isArabic, t]);
+
+  const cursor = plan ? Math.min(plan.cursorGlobal, plan.goalEnd) : null;
+  const currentId =
+    cursor === null
+      ? null
+      : unit === 'juz'
+        ? juzOfGlobal(cursor)
+        : unit === 'surah'
+          ? surahOfGlobal(cursor)
+          : pageOfGlobal(cursor);
+  const unitInfo = UNITS.find((u) => u.id === unit) ?? UNITS[0];
+  const selectedLevel = selectedId === null ? null : levels.find((l) => l.id === selectedId) ?? null;
 
   const goalAyahs = useMemo(() => (plan ? getGoalAyahCount(plan) : 0), [plan]);
   const masteredInGoal = useMemo(
@@ -188,13 +294,20 @@ export default function PathScreen() {
   }, [coverage, index.surahs]);
 
   const visible = useMemo(() => {
-    if (!selectedJuz) return started;
-    const [js, je] = juzRange(selectedJuz);
+    if (selectedId === null) return started;
+    const [js, je] = unitRange(unit, selectedId);
     return started.filter((row) => {
       const [s, e] = surahRange(row.surah);
       return s <= je && e >= js;
     });
-  }, [started, selectedJuz]);
+  }, [started, selectedId, unit]);
+
+  const sectionTitle =
+    selectedId === null
+      ? t('path.startedSurahs')
+      : unit === 'juz'
+        ? t('path.startedInJuz', { juz: selectedId })
+        : t('path.startedIn', { label: (selectedLevel?.label ?? String(selectedId)).toUpperCase() });
 
   const goalLabel = !plan
     ? undefined
@@ -268,14 +381,46 @@ export default function PathScreen() {
               </View>
             )}
 
-            <JuzMap
-              nodes={nodes}
-              currentJuz={currentJuz}
-              selectedJuz={selectedJuz}
-              onSelect={(juz) => setSelectedJuz((prev) => (prev === juz ? null : juz))}
-              juzLabel={(n) => t('path.juz', { n })}
+            <View
+              style={[styles.segmented, { backgroundColor: theme.backgroundSelected }]}
+              accessibilityRole="tablist"
+              accessibilityLabel={t('path.journeyBy')}>
+              {UNITS.map((option) => {
+                const selected = option.id === unit;
+                return (
+                  <Pressable
+                    key={option.id}
+                    onPress={() => setJourneyUnit(option.id)}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected }}
+                    testID={`path-unit-${option.id}`}
+                    style={[
+                      styles.segment,
+                      selected && [styles.segmentSelected, { backgroundColor: theme.backgroundElement }],
+                    ]}>
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.segmentText,
+                        { color: selected ? theme.text : theme.textSecondary },
+                        selected && styles.segmentTextSelected,
+                      ]}>
+                      {t(option.labelKey)}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            <JourneyMap
+              key={unit}
+              levels={levels}
+              currentId={currentId}
+              selectedId={selectedId}
+              onSelect={onSelectLevel}
               youAreHere={t('path.youAreHere')}
               scrollLabels={{ previous: t('path.scrollBack'), next: t('path.scrollForward') }}
+              testIDPrefix={unitInfo.testIDPrefix}
             />
 
             <View style={styles.legend}>
@@ -285,12 +430,10 @@ export default function PathScreen() {
             </View>
 
             <View style={styles.sectionRow}>
-              <Text style={[styles.sectionTitle, { color: theme.goldText }]}>
-                {selectedJuz ? t('path.startedInJuz', { juz: selectedJuz }) : t('path.startedSurahs')}
-              </Text>
-              {selectedJuz ? (
+              <Text style={[styles.sectionTitle, { color: theme.goldText }]}>{sectionTitle}</Text>
+              {selectedId !== null ? (
                 <Pressable
-                  onPress={() => setSelectedJuz(null)}
+                  onPress={() => setSelection(null)}
                   accessibilityRole="button"
                   testID="path-show-all"
                   style={({ pressed }) => [styles.chip, { borderColor: theme.gold }, pressed && styles.pressed]}>
@@ -304,9 +447,13 @@ export default function PathScreen() {
               <View style={[styles.empty, { backgroundColor: theme.backgroundElement, borderColor: theme.border }]}>
                 <Ionicons name="leaf-outline" size={26} color={theme.gold} />
                 <Text style={[styles.emptyTitle, { color: theme.text }]}>
-                  {selectedJuz ? t('path.noStartedInJuz') : t('path.noStartedTitle')}
+                  {selectedId === null
+                    ? t('path.noStartedTitle')
+                    : unit === 'juz'
+                      ? t('path.noStartedInJuz')
+                      : t('path.noStartedHere')}
                 </Text>
-                {!selectedJuz ? (
+                {selectedId === null ? (
                   <>
                     <Text style={[styles.emptyBody, { color: theme.textSecondary }]}>{t('path.noStartedBody')}</Text>
                     {plan ? (
@@ -443,6 +590,24 @@ const styles = StyleSheet.create({
     maxWidth: '100%',
   },
   pillText: { fontSize: 12, fontWeight: 700, flexShrink: 1 },
+  segmented: { flexDirection: 'row', borderRadius: 999, padding: 3, marginBottom: -Spacing.one },
+  segment: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 999,
+    paddingVertical: 7,
+    paddingHorizontal: 4,
+  },
+  segmentSelected: {
+    shadowColor: '#000',
+    shadowOpacity: 0.08,
+    shadowRadius: 3,
+    shadowOffset: { width: 0, height: 1 },
+    elevation: 1,
+  },
+  segmentText: { fontSize: 13, fontWeight: 500 },
+  segmentTextSelected: { fontWeight: 700 },
   legend: { flexDirection: 'row', justifyContent: 'center', gap: Spacing.three, marginTop: -Spacing.one },
   legendItem: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   legendDot: { width: 10, height: 10, borderRadius: 5, borderWidth: 1 },

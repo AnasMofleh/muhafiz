@@ -264,9 +264,13 @@ function chunkRange(surah: SurahData, rangeStart: number, rangeEnd: number): Uni
   return chunks;
 }
 
-/** Chunks of 5-7 ayahs (or <=15 words / a single long ayah), whole surah. */
-export function buildChunks(surah: SurahData): UnitChunk[] {
-  return chunkRange(surah, 1, surah.ayahCount);
+/** Chunks of 5-7 ayahs (or <=15 words / a single long ayah); whole surah by default. */
+export function buildChunks(
+  surah: SurahData,
+  fromAyah = 1,
+  toAyah = surah.ayahCount
+): UnitChunk[] {
+  return chunkRange(surah, fromAyah, toAyah);
 }
 
 // ---------------------------------------------------------------------------

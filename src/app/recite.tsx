@@ -1,1024 +1,894 @@
 import { Ionicons } from '@expo/vector-icons';
-import {
-  RecordingPresets,
-  requestRecordingPermissionsAsync,
-  setAudioModeAsync,
-  useAudioPlayer,
-  useAudioRecorder,
-  useAudioRecorderState,
-} from 'expo-audio';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  KeyboardAvoidingView,
-  Linking,
-  Modal,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
-  TextInput,
+  Text,
   View,
+  type ScrollViewInstance,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { MushafText } from '@/components/mushaf-text';
 import { HeaderButton, IslamicScreen, ScreenHeader } from '@/components/islamic/screen';
-import { ThemedText } from '@/components/themed-text';
-import { Brand, Spacing } from '@/constants/theme';
-import { getSurah } from '@/data/quran';
-import type { SurahData } from '@/data/types';
-import { useColorScheme } from '@/hooks/use-color-scheme';
-import { useTheme } from '@/hooks/use-theme';
-import { alignWords, type AlignResult } from '@/lib/align';
-import { AsrError, transcribe, type RecordingInput } from '@/lib/asr';
-import { ensureDb } from '@/lib/db';
+import { markStyle, RecitePage, useRecitePalette } from '@/components/recite/mushaf-page';
+import { OptionsSheet } from '@/components/recite/options-sheet';
+import { ResultCard, type SaveState } from '@/components/recite/result-card';
 import {
-  applyGradingResult,
-  buildGradingRequest,
-  parseGradingResult,
-} from '@/lib/grading-links';
+  EvaluationCard,
+  PasteEvaluation,
+  SendToTeacherCard,
+} from '@/components/recite/teacher-card';
+import { ThemedText } from '@/components/themed-text';
+import { Spacing } from '@/constants/theme';
+import { pageOfGlobal, pageRange } from '@/data/juz';
+import { ayahRefOfGlobal, getIndex, globalAyahNumber } from '@/data/quran';
+import { useTheme } from '@/hooks/use-theme';
+import { assertCanTranscribe, AsrError, transcribe } from '@/lib/asr';
+import { parseGradingResult, type GradingResult } from '@/lib/grading-links';
 import { useT } from '@/lib/i18n';
-import { gradeAyahRange } from '@/lib/modes';
-import { normalizeArabic, normalizeWord } from '@/lib/normalize-arabic';
-import { ayahAudioUrl, getReciter, PLAYBACK_RATES } from '@/lib/reciters';
-import { shareText, waLink, APP_URL } from '@/lib/share';
-import { DAILY_ASR_QUOTA, localDateKey, useAsrStore } from '@/store/asr';
+import {
+  isLiveEngineLoaded,
+  LIVE_SUPPORTED,
+  LiveEngineError,
+  loadLiveEngine,
+  startLive,
+  type LiveRun,
+} from '@/lib/live-engine';
+import { rangeLabel, rangeSpans, type AyahRange } from '@/lib/practice-session';
+import {
+  loadMushafPage,
+  loadPlanPassage,
+  passageFor,
+  readingOfTranscript,
+  saveReading,
+  spansRead,
+  wordsInRange,
+  type MushafPage,
+  type PlanPassage,
+} from '@/lib/recite-session';
+import {
+  applyLiveEvent,
+  ayahOfKey,
+  EMPTY_TRACK,
+  readingOf,
+  type Reading,
+  type ReciteWord,
+  type TrackState,
+  type WordMark,
+  withPassedMistakes,
+} from '@/lib/recite-tracker';
+import { ayahAudioUrl, getReciter } from '@/lib/reciters';
+import { useVoiceCapture } from '@/lib/use-voice-capture';
+import { useReciteStore } from '@/store/recite';
 import { useSettings } from '@/store/settings';
-import type { Rating } from '@/lib/xp';
 
-const STREAM_WINDOW = 5;
-const CHECKPOINT_MS = 8000;
+const LAST_PAGE = 604;
+/** Silence after the last word of the passage that ends the reading. */
+const FINISH_AFTER_MS = 4000;
+/** Words in a row on a far-away page before the screen follows there. */
+const FOLLOW_AFTER_WORDS = 3;
 
-const GRADES: { rating: Rating; label: string; color: string; testID: string }[] = [
-  { rating: 1, label: 'Again', color: '#B3261E', testID: 'recite-grade-again' },
-  { rating: 2, label: 'Hard', color: '#C9A227', testID: 'recite-grade-hard' },
-  { rating: 3, label: 'Good', color: Brand.emerald, testID: 'recite-grade-good' },
-  { rating: 4, label: 'Easy', color: Brand.emeraldDark, testID: 'recite-grade-easy' },
-];
+/** 'ready' is idle right after the download: the next tap starts. */
+type Phase = 'idle' | 'loading' | 'ready' | 'starting' | 'listening' | 'checking' | 'done';
 
-const LEGEND: { labelKey: string; verdict: AlignResult['words'][number]['verdict'] }[] = [
-  { labelKey: 'recite.legend.correct', verdict: 'correct' },
-  { labelKey: 'recite.legend.close', verdict: 'uncertain' },
-  { labelKey: 'recite.legend.wrong', verdict: 'wrong' },
-  { labelKey: 'recite.legend.missing', verdict: 'missing' },
-  { labelKey: 'recite.legend.extra', verdict: 'extra' },
-];
+type Source = 'plan' | 'page';
 
-const VERDICT_COLORS: Record<string, string> = {
-  correct: Brand.emerald,
-  uncertain: '#C9A227',
-  wrong: '#B3261E',
-  missing: '#B3261E',
-  extra: Brand.goldDark,
+const STATUS_KEYS: Record<Exclude<Phase, 'loading' | 'idle'>, string> = {
+  ready: 'recite.ready',
+  starting: 'recite.preparing',
+  listening: 'recite.listening',
+  checking: 'recite.checking',
+  done: 'recite.readAgain',
 };
 
-function formatDuration(milliseconds: number): string {
-  const totalSeconds = Math.max(0, Math.floor(milliseconds / 1000));
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = String(totalSeconds % 60).padStart(2, '0');
-  return `${minutes}:${seconds}`;
+const LEGEND: { labelKey: string; mark: WordMark }[] = [
+  { labelKey: 'recite.legend.unsure', mark: { kind: 'wrong', confirmed: false } },
+  { labelKey: 'recite.legend.wrong', mark: { kind: 'wrong', confirmed: true } },
+  { labelKey: 'recite.legend.missed', mark: { kind: 'missed', confirmed: true } },
+  { labelKey: 'recite.legend.added', mark: { kind: 'added', confirmed: true } },
+];
+
+const LIVE_ERROR_KEYS: Record<LiveEngineError['code'], string> = {
+  'mic-denied': 'recite.errors.micDenied',
+  'mic-unavailable': 'recite.errors.micUnavailable',
+  download: 'recite.errors.download',
+  storage: 'recite.errors.storage',
+  failed: 'recite.errors.failed',
+};
+
+const ASR_ERROR_KEYS: Record<AsrError['code'], string> = {
+  'missing-key': 'recite.errors.missingKey',
+  'too-short': 'recite.errors.tooShort',
+  quota: 'recite.errors.quota',
+  'request-failed': 'recite.errors.groq',
+};
+
+const EMPTY_READING: Reading = { read: new Set(), marks: new Map() };
+
+function errorKey(error: unknown): string {
+  if (error instanceof LiveEngineError) return LIVE_ERROR_KEYS[error.code];
+  if (error instanceof AsrError) return ASR_ERROR_KEYS[error.code];
+  return 'recite.errors.failed';
 }
 
-function windowText(ayahs: { text_simple: string }[]): string {
-  return ayahs.map((ayah) => ayah.text_simple).join(' ');
+function pageOfKey(key: number): number {
+  return pageOfGlobal(globalAyahNumber(ayahOfKey(key)));
 }
 
 /**
- * Split an alignment over a concatenated ayah window back into per-ayah
- * buckets using each ayah's word count.
+ * Recite: shows the mushaf page the plan is at, follows the reader word by
+ * word, marks mistakes as they happen and ends with how much was correct.
  */
-function splitAlignmentByAyah(
-  alignment: AlignResult,
-  wordCounts: number[]
-): { ayah: number; errorCount: number; correctCount: number }[] {
-  const buckets: { ayah: number; errorCount: number; correctCount: number }[] = [];
-  let cursor = 0;
-  for (let i = 0; i < wordCounts.length; i += 1) {
-    const count = wordCounts[i];
-    const slice = alignment.words.slice(cursor, cursor + count);
-    cursor += count;
-    let errorCount = 0;
-    let correctCount = 0;
-    for (const word of slice) {
-      if (word.verdict === 'wrong' || word.verdict === 'missing') errorCount += 1;
-      if (word.verdict === 'correct') correctCount += 1;
-    }
-    buckets.push({ ayah: i + 1, errorCount, correctCount });
-  }
-  return buckets;
-}
-
 export default function ReciteScreen() {
   const theme = useTheme();
-  const isDark = useColorScheme() === 'dark';
   const t = useT();
+  const router = useRouter();
+  const palette = useRecitePalette();
+  const params = useLocalSearchParams<{ result?: string }>();
+  const { language, reciterId, playbackRate } = useSettings();
+  const { hideText, modelReady, setModelReady, setLastPage } = useReciteStore();
+  const chosenEngine = useReciteStore((state) => state.engine);
+  const engine = LIVE_SUPPORTED ? chosenEngine : 'groq';
 
-  const { reciterId, playbackRate, fontScale, mushafTextColor, mushafParchment } = useSettings();
-  const reciter = getReciter(reciterId);
+  // What is on screen
+  const [plan, setPlan] = useState<PlanPassage | null>(null);
+  const [source, setSource] = useState<Source>('page');
+  const [page, setPage] = useState<number | null>(null);
+  const [pages, setPages] = useState<Record<number, MushafPage>>({});
+  const [target, setTarget] = useState<AyahRange | null>(null);
+  const [startAt, setStartAt] = useState<number | null>(null); // global ayah
+  const [selected, setSelected] = useState<{ surah: number; ayah: number } | null>(null);
+  const [peeked, setPeeked] = useState<ReadonlySet<string>>(new Set());
+  const [optionsOpen, setOptionsOpen] = useState(false);
 
-  const groqKey = useAsrStore((state) => state.groqKey);
-  const setGroqKey = useAsrStore((state) => state.setGroqKey);
-  const quotaDate = useAsrStore((state) => state.quotaDate);
-  const quotaUsedToday = useAsrStore((state) => state.quotaUsedToday);
-
-  // Stream state
-  const [surahNumber, setSurahNumber] = useState(1);
-  const [fromAyah, setFromAyah] = useState(1);
-  const [surah, setSurah] = useState<SurahData | null>(null);
-  const [revealMode, setRevealMode] = useState(false); // false = see all lines
-  const [revealedSet, setRevealedSet] = useState<Set<number>>(new Set());
-  const [selectedAyah, setSelectedAyah] = useState(1);
-
-  // Recording + checking
-  const [phase, setPhase] = useState<'idle' | 'starting' | 'transcribing'>('idle');
+  // The take
+  const [phase, setPhase] = useState<Phase>('idle');
+  const [progress, setProgress] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [transcript, setTranscript] = useState<string | null>(null);
-  const [result, setResult] = useState<AlignResult | null>(null);
-  const [perAyah, setPerAyah] = useState<{ ayah: number; errorCount: number; correctCount: number }[]>([]);
+  const [track, setTrack] = useState<TrackState>(EMPTY_TRACK);
+  const [checked, setChecked] = useState<Reading | null>(null); // checked afterwards (Groq)
+  const [recording, setRecording] = useState<Blob | null>(null);
+  const [save, setSave] = useState<SaveState>({ status: 'none' });
+  const [upNext, setUpNext] = useState<PlanPassage | null>(null); // what the plan has left
+  const [level, setLevel] = useState(0);
+  const [pastedResult, setPastedResult] = useState<GradingResult | null>(null);
 
-  // Grading
-  const [graded, setGraded] = useState<Record<number, Rating>>({});
-  const [grading, setGrading] = useState(false);
-  const [keyModalVisible, setKeyModalVisible] = useState(false);
-  const [keyDraft, setKeyDraft] = useState('');
-  const [pasteOpen, setPasteOpen] = useState(false);
-  const [pasteText, setPasteText] = useState('');
-  const [feedback, setFeedback] = useState<string | null>(null);
-
+  const alive = useRef(true);
+  const run = useRef<LiveRun | null>(null);
+  const trackRef = useRef<TrackState>(EMPTY_TRACK);
+  const pageRef = useRef<number | null>(null);
+  const farWords = useRef(0);
+  const scroll = useRef<ScrollViewInstance>(null);
+  const capture = useVoiceCapture();
   const player = useAudioPlayer(null);
-  const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
-  const recorderState = useAudioRecorderState(recorder, 250);
+  const playing = useAudioPlayerStatus(player).playing;
 
-  // Live-checkpoint machinery.
-  const windowAyahsRef = useRef<{ text_simple: string; number: number }[]>([]);
-  const revealModeRef = useRef(revealMode);
-  const checkpointBusyRef = useRef(false);
-  const nativeTranscriptRef = useRef('');
-  const fromAyahRef = useRef(fromAyah);
+  const linkedResult = useMemo(
+    () => (params.result ? parseGradingResult(params.result) : null),
+    [params.result]
+  );
+  const evaluation = pastedResult ?? linkedResult;
 
-  const toAyah = Math.min(surah?.ayahCount ?? fromAyah + STREAM_WINDOW - 1, fromAyah + STREAM_WINDOW - 1);
-  const toAyahRef = useRef(toAyah);
+  const showPage = (next: number) => {
+    pageRef.current = next;
+    setPage(next);
+  };
 
+  // Open on the page the plan is at.
   useEffect(() => {
-    revealModeRef.current = revealMode;
-  }, [revealMode]);
-
-  const windowAyahs = useMemo(() => {
-    if (!surah) return [];
-    return surah.ayahs.filter((a) => a.number >= fromAyah && a.number <= toAyah);
-  }, [surah, fromAyah, toAyah]);
-
-  useEffect(() => {
-    windowAyahsRef.current = windowAyahs;
-    fromAyahRef.current = fromAyah;
-    toAyahRef.current = toAyah;
-  }, [windowAyahs, fromAyah, toAyah]);
-
-  const isRecording = recorderState.isRecording;
-  const busy = phase !== 'idle';
-  const checksToday = quotaDate === localDateKey() ? quotaUsedToday : 0;
-  const quotaReached = checksToday >= DAILY_ASR_QUOTA;
-
-  useEffect(() => {
-    ensureDb().catch(() => {});
+    let active = true;
+    loadPlanPassage()
+      .catch(() => null)
+      .then((passage) => {
+        if (!active) return;
+        const first = passage ? pageOfGlobal(passage.from) : useReciteStore.getState().lastPage;
+        const [from, to] = pageRange(first);
+        setPlan(passage);
+        setSource(passage ? 'plan' : 'page');
+        setTarget(passage ? { from: passage.from, to: passage.to } : { from, to });
+        pageRef.current = first;
+        setPage(first);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
+  // Load the page on screen, then the next one so the reading can run on.
+  const missingPage =
+    page === null ? undefined : [page, page + 1].find((n) => n <= LAST_PAGE && !pages[n]);
   useEffect(() => {
-    let cancelled = false;
-    setSurah(null);
-    getSurah(surahNumber).then((data) => {
-      if (cancelled) return;
-      setSurah(data ?? null);
-      if (data) {
-        setFromAyah((current) => Math.min(Math.max(1, current), data.ayahCount));
-      }
-    });
+    if (missingPage === undefined) return;
+    let active = true;
+    loadMushafPage(missingPage)
+      .then((loaded) => {
+        if (active) setPages((current) => ({ ...current, [missingPage]: loaded }));
+      })
+      .catch(() => {
+        if (active) setError('recite.errors.failed');
+      });
     return () => {
-      cancelled = true;
+      active = false;
     };
-  }, [surahNumber]);
+  }, [missingPage]);
 
-  // Reset per-stream state when the window moves.
-  const resetStream = useCallback(() => {
-    setResult(null);
-    setTranscript(null);
-    setError(null);
-    setNotice(null);
-    setGraded({});
-    setPerAyah([]);
-    setSelectedAyah(fromAyah);
-    setRevealedSet(new Set());
-  }, [fromAyah]);
-
+  // Warm the engine up early once the model is on this device.
   useEffect(() => {
-    resetStream();
-  }, [surahNumber, fromAyah, resetStream]);
+    if (engine === 'live' && modelReady) loadLiveEngine().catch(() => {});
+  }, [engine, modelReady]);
 
-  const playReciter = useCallback(() => {
-    if (!surah) return;
-    player.replace(ayahAudioUrl(reciter, surahNumber, selectedAyah));
-    player.setPlaybackRate(playbackRate, 'high');
-    player.play();
-  }, [player, reciter, surahNumber, selectedAyah, playbackRate, surah]);
+  // Leaving the screen closes the microphone.
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      run.current?.cancel();
+      run.current = null;
+      void capture.stop().catch(() => {});
+    };
+  }, [capture]);
 
-  const startRecording = async () => {
-    resetStream();
+  const range = useMemo<AyahRange | null>(() => {
+    if (!target || startAt === null) return target;
+    return { from: startAt, to: Math.max(startAt, target.to) };
+  }, [target, startAt]);
+
+  const loadedPages = useMemo(
+    () => Object.values(pages).sort((a, b) => a.page - b.page),
+    [pages]
+  );
+  const words = useMemo<ReciteWord[]>(
+    () => loadedPages.flatMap((loaded) => loaded.ayahs.flatMap((ayah) => ayah.words)),
+    [loadedPages]
+  );
+  const done = phase === 'done';
+  const reading = useMemo(() => {
+    if (checked) return checked;
+    if (track.trail.length === 0) return EMPTY_READING;
+    const heard = readingOf(track, words);
+    return done ? heard : withPassedMistakes(heard, track);
+  }, [checked, track, words, done]);
+  const lastTargetKey = useMemo(
+    () => (range ? (wordsInRange(words, range).at(-1)?.key ?? null) : null),
+    [range, words]
+  );
+  const spans = useMemo(() => {
+    const read = spansRead(reading);
+    return read.length > 0 || !range ? read : rangeSpans(range);
+  }, [reading, range]);
+
+  const listening = phase === 'listening';
+  const busy = phase === 'loading' || phase === 'starting' || phase === 'checking';
+  const currentKey = listening ? (track.trail.at(-1) ?? null) : null;
+
+  const resetTake = () => {
+    player.pause();
+    trackRef.current = EMPTY_TRACK;
+    farWords.current = 0;
+    setTrack(EMPTY_TRACK);
+    setChecked(null);
+    setRecording(null);
+    setSave({ status: 'none' });
+    setError(null);
+    setPeeked(new Set());
+    setSelected(null);
+  };
+
+  const open = (next: number, nextSource: Source, passage: AyahRange) => {
+    resetTake();
+    setPhase('idle');
+    setSource(nextSource);
+    setTarget({ from: passage.from, to: passage.to });
+    setStartAt(null);
+    showPage(next);
+    scroll.current?.scrollTo({ y: 0, animated: false });
+  };
+
+  const openPage = (wanted: number) => {
+    const next = Math.min(LAST_PAGE, Math.max(1, wanted));
+    const [from, to] = pageRange(next);
+    open(next, 'page', { from, to });
+  };
+
+  const openPlan = (passage: PlanPassage) => {
+    setPlan(passage);
+    open(pageOfGlobal(passage.from), 'plan', passage);
+  };
+
+  /** Arrows: without live following, the reader turns the page themselves. */
+  const turnPage = (step: number) => {
+    const next = (page ?? 1) + step;
+    if (listening) {
+      showPage(next);
+      scroll.current?.scrollTo({ y: 0, animated: false });
+    } else {
+      openPage(next);
+    }
+  };
+
+  /** Turn the page with the reader; a far jump needs a few words to be sure. */
+  const followTo = (key: number) => {
+    const next = pageOfKey(key);
+    const current = pageRef.current ?? next;
+    if (next === current) {
+      farWords.current = 0;
+      return;
+    }
+    farWords.current += 1;
+    if (Math.abs(next - current) > 1 && farWords.current < FOLLOW_AFTER_WORDS) return;
+    farWords.current = 0;
+    showPage(next);
+  };
+
+  const finish = async (final: Reading, blob: Blob | null) => {
+    setRecording(blob);
+    if (final.read.size > 0) setLastPage(pageOfKey(Math.max(...final.read)));
+    try {
+      const { units, xp } = await saveReading(final, words);
+      if (units > 0) setSave({ status: 'saved', xp });
+    } catch {
+      setSave({ status: 'failed' });
+    }
+    const next = source === 'plan' ? await loadPlanPassage().catch(() => null) : null;
+    setUpNext(next?.repeat ? null : next);
+    setPhase('done');
+    scroll.current?.scrollTo({ y: 0, animated: true });
+  };
+
+  const startListening = async () => {
+    if (!range) return;
+    const firstPage = pageOfGlobal(range.from);
+    resetTake();
+    showPage(firstPage);
     setPhase('starting');
     try {
-      const permission = await requestRecordingPermissionsAsync();
-      if (!permission.granted) {
-        setError(t('recite.micNeeded'));
-        return;
-      }
-      try {
-        await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
-      } catch {
-        // Audio-mode configuration is best effort on web.
-      }
-      await recorder.prepareToRecordAsync();
-      recorder.record();
-    } catch {
-      setError(t('recite.micNeeded'));
-    } finally {
-      setPhase('idle');
-    }
-  };
-
-  /**
-   * Shared pipeline: normalize + align a transcript against the current
-   * window, update the live word-check, and (in reveal mode) auto-reveal
-   * the next line when the previous one is sufficiently covered.
-   */
-  const processTranscript = useCallback((heard: string) => {
-    const window = windowAyahsRef.current;
-    if (window.length === 0) return;
-    const targetText = windowText(window);
-    const targetWords = normalizeArabic(targetText).split(' ').filter(Boolean);
-    const heardWords = normalizeArabic(heard).split(' ').filter(Boolean);
-    const alignment = alignWords(targetWords, heardWords);
-    const wordCounts = window.map((ayah) =>
-      normalizeArabic(ayah.text_simple).split(' ').filter(Boolean).length
-    );
-    const perAyahBuckets = splitAlignmentByAyah(alignment, wordCounts);
-    setTranscript(heard);
-    setResult(alignment);
-    setPerAyah(perAyahBuckets);
-
-    // Reveal-as-you-go: when the last revealed line is mostly covered,
-    // reveal the next hidden line automatically.
-    if (revealModeRef.current) {
-      const from = fromAyahRef.current;
-      const to = toAyahRef.current;
-      setRevealedSet((previous) => {
-        let nextHidden = -1;
-        for (let ayah = from + 1; ayah <= to; ayah += 1) {
-          if (!previous.has(ayah)) {
-            nextHidden = ayah;
-            break;
-          }
+      if (engine === 'groq') {
+        assertCanTranscribe();
+        await capture.start();
+        if (!alive.current) {
+          void capture.stop();
+          return;
         }
-        if (nextHidden === -1) return previous;
-        const previousLine = nextHidden - 1;
-        const bucket = perAyahBuckets.find((b) => b.ayah === previousLine);
-        if (!bucket) return previous;
-        const wordCount = window[previousLine - from] ? normalizeArabic(window[previousLine - from].text_simple).split(' ').filter(Boolean).length : 0;
-        if (wordCount > 0 && (wordCount - bucket.errorCount) / wordCount >= 0.8) {
-          return new Set(previous).add(nextHidden);
-        }
-        return previous;
-      });
-    }
-  }, []);
-
-  /** Live checkpoint: transcribe what has been recorded so far. */
-  const runCheckpoint = useCallback(async () => {
-    if (checkpointBusyRef.current) return;
-    checkpointBusyRef.current = true;
-    try {
-      const window = windowAyahsRef.current;
-      if (window.length === 0) return;
-      if (Platform.OS === 'web') {
-        const uri = recorder.uri;
-        if (!uri) return;
-        const blob = await (await fetch(uri)).blob();
-        if (blob.size < 1000) return;
-        const heard = await transcribe({ blob }, windowText(window));
-        processTranscript(heard);
       } else {
-        // Native: stop, transcribe the segment, immediately re-record.
-        await recorder.stop();
-        const uri = recorder.uri;
-        if (uri) {
-          const heard = await transcribe(
-            { uri, mimeType: 'audio/m4a' },
-            windowText(window)
-          );
-          nativeTranscriptRef.current = nativeTranscriptRef.current
-            ? `${nativeTranscriptRef.current} ${heard}`
-            : heard;
-          processTranscript(nativeTranscriptRef.current);
+        const live = await startLive({
+          passage: passageFor(range),
+          onLevel: setLevel,
+          onEvent: (event) => {
+            trackRef.current = applyLiveEvent(trackRef.current, event);
+            setTrack(trackRef.current);
+            const latest = trackRef.current.trail.at(-1);
+            if (event.type === 'position' && event.sure && latest !== undefined) followTo(latest);
+          },
+          onError: () => setError('recite.errors.failed'),
+        });
+        if (!alive.current) {
+          live.cancel();
+          return;
         }
-        await recorder.prepareToRecordAsync();
-        recorder.record();
+        run.current = live;
       }
-    } catch {
-      // Checkpoints are best-effort; quota/network errors surface on stop.
-    } finally {
-      checkpointBusyRef.current = false;
-    }
-  }, [processTranscript, recorder]);
-
-  const runCheckpointRef = useRef(runCheckpoint);
-  useEffect(() => {
-    runCheckpointRef.current = runCheckpoint;
-  }, [runCheckpoint]);
-
-  // Live continuous checking: a checkpoint every ~8s while recording.
-  useEffect(() => {
-    if (!isRecording) return;
-    const timer = setInterval(() => {
-      void runCheckpointRef.current();
-    }, CHECKPOINT_MS);
-    return () => clearInterval(timer);
-  }, [isRecording]);
-
-  const stopRecording = async () => {
-    const durationMillis = recorderState.durationMillis;
-    setPhase('transcribing');
-    setError(null);
-    try {
-      await recorder.stop();
-      try {
-        await setAudioModeAsync({ allowsRecording: false });
-      } catch {
-        // ignore
-      }
-      if (durationMillis > 0 && durationMillis < 1200) {
-        throw new AsrError('too-short', t('recite.tooShort'));
-      }
-      const uri = recorder.uri;
-      if (!uri) throw new AsrError('too-short', t('recite.tooShort'));
-
-      let recording: RecordingInput;
-      if (Platform.OS === 'web') {
-        const response = await fetch(uri);
-        const blob = await response.blob();
-        recording = { blob };
-      } else {
-        recording = { uri, mimeType: 'audio/m4a' };
-      }
-
-      const heard = await transcribe(recording, windowText(windowAyahs));
-      const finalText = Platform.OS === 'web' ? heard : nativeTranscriptRef.current
-        ? `${nativeTranscriptRef.current} ${heard}`
-        : heard;
-      processTranscript(finalText);
-      nativeTranscriptRef.current = '';
+      setPhase('listening');
     } catch (caught) {
-      setError(caught instanceof AsrError ? caught.message : t('recite.checkFailed'));
-      setResult(null);
-      setTranscript(null);
-      setPerAyah([]);
-    } finally {
+      setError(errorKey(caught));
       setPhase('idle');
     }
   };
 
-  const onRecordPress = () => {
-    if (busy) return;
-    if (isRecording) {
-      void stopRecording();
-      return;
+  const stopListening = async () => {
+    setPhase('checking');
+    setLevel(0);
+    try {
+      if (engine === 'groq') {
+        const take = await capture.stop();
+        if (!take || !range) throw new AsrError('too-short', 'Nothing was recorded.');
+        const transcript = await transcribe(take);
+        const ayahs = loadedPages
+          .flatMap((loaded) => loaded.ayahs)
+          .filter((ayah) => {
+            const global = globalAyahNumber({ surah: ayah.surah, ayah: ayah.number });
+            return global >= range.from && global <= range.to;
+          });
+        const result = readingOfTranscript(ayahs, transcript);
+        setChecked(result);
+        await finish(result, 'blob' in take ? take.blob : null);
+      } else {
+        const blob = (await run.current?.stop()) ?? null;
+        run.current = null;
+        // The last mistakes are decided while stopping.
+        await finish(readingOf(trackRef.current, words), blob);
+      }
+    } catch (caught) {
+      run.current = null;
+      setError(errorKey(caught));
+      setPhase('idle');
     }
-    void startRecording();
   };
 
-  const gradeSelected = async (rating: Rating) => {
-    if (grading) return;
-    setGrading(true);
+  const loadEngine = async () => {
     setError(null);
+    setProgress(0);
+    setPhase('loading');
     try {
-      const gradedResult = await gradeAyahRange(
-        surahNumber,
-        selectedAyah,
-        selectedAyah,
-        { [selectedAyah]: rating },
-        'recite'
-      );
-      setGraded((previous) => ({ ...previous, [selectedAyah]: rating }));
-      setNotice(t('recite.savedAs', { grade: GRADES.find((g) => g.rating === rating)?.label ?? 'Good', xp: gradedResult.xp }));
-    } catch {
-      setError(t('recite.saveFailed'));
-    } finally {
-      setGrading(false);
+      await loadLiveEngine(setProgress);
+      setModelReady(true);
+      // The microphone must open from a fresh tap (iOS), so ask for one.
+      setPhase('ready');
+    } catch (caught) {
+      setError(errorKey(caught));
+      setPhase('idle');
     }
   };
 
-  const requestGrading = async () => {
-    const seed = Math.random().toString(36).slice(2, 8).toUpperCase().replace(/[01]/g, 'X');
-    const text = buildGradingRequest(
-      { surah: surahNumber, fromAyah, toAyah, seed },
-      APP_URL
-    );
-    const result = await shareText(text);
-    if (result.message) setFeedback(result.message);
+  const onMicPress = () => {
+    if (listening) void stopListening();
+    else if (engine === 'live' && !isLiveEngineLoaded()) void loadEngine();
+    else void startListening();
   };
 
-  const requestGradingWhatsApp = async () => {
-    const seed = Math.random().toString(36).slice(2, 8).toUpperCase().replace(/[01]/g, 'X');
-    const text = buildGradingRequest(
-      { surah: surahNumber, fromAyah, toAyah, seed },
-      APP_URL
-    );
-    try {
-      await Linking.openURL(waLink(text));
-    } catch {
-      await requestGrading();
-    }
+  // Finish by itself once the last word has been read and nothing follows.
+  const atEnd = currentKey !== null && currentKey === lastTargetKey;
+  const stopRef = useRef(stopListening);
+  useEffect(() => {
+    stopRef.current = stopListening;
+  });
+  useEffect(() => {
+    if (!atEnd) return;
+    const timer = setTimeout(() => void stopRef.current(), FINISH_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [atEnd]);
+
+  const listenTo = (surah: number, ayah: number) => {
+    player.replace(ayahAudioUrl(getReciter(reciterId), surah, ayah));
+    player.setPlaybackRate(playbackRate, 'high');
+    player.play();
   };
 
-  const applyPastedResult = async () => {
-    const parsed = parseGradingResult(pasteText.trim());
-    if (!parsed) {
-      setError(t('grade.invalid'));
+  const recordingUrl = useMemo(
+    () => (recording ? URL.createObjectURL(recording) : null),
+    [recording]
+  );
+  useEffect(() => {
+    if (!recordingUrl) return;
+    return () => URL.revokeObjectURL(recordingUrl);
+  }, [recordingUrl]);
+
+  const playRecording = () => {
+    if (playing) {
+      player.pause();
       return;
     }
-    try {
-      const applied = await applyGradingResult(parsed);
-      setNotice(t('recite.resultApplied', { count: applied.count, xp: applied.xp }));
-      setGraded((previous) => ({ ...previous, ...parsed.ratings }));
-      setPasteOpen(false);
-      setPasteText('');
-    } catch {
-      setError(t('recite.saveFailed'));
+    player.replace(recordingUrl);
+    player.setPlaybackRate(1, 'high');
+    player.play();
+  };
+
+  const selectAyah = (surah: number, ayah: number) => {
+    const id = `${surah}:${ayah}`;
+    if (hideText) setPeeked((current) => new Set(current).add(id));
+    if (listening || busy) return;
+    const same = selected?.surah === surah && selected.ayah === ayah;
+    setSelected(same ? null : { surah, ayah });
+  };
+
+  const startFromSelected = () => {
+    if (!selected) return;
+    const from = globalAyahNumber(selected);
+    resetTake();
+    setPhase('idle');
+    setStartAt(from);
+    // Starting outside the plan's passage means reading the page instead.
+    if (target && (from < target.from || from > target.to)) {
+      const [first, last] = pageRange(pageOfGlobal(from));
+      setSource('page');
+      setTarget({ from: first, to: last });
     }
   };
 
-  const hiddenAyahs = useMemo(() => {
-    if (!revealMode) return undefined;
-    const hidden = new Set<number>();
-    for (let ayah = fromAyah; ayah <= toAyah; ayah += 1) {
-      if (ayah !== fromAyah && !revealedSet.has(ayah)) hidden.add(ayah);
-    }
-    return hidden;
-  }, [revealMode, fromAyah, toAyah, revealedSet]);
+  /** After a reading: the plan's next passage, or simply the next page. */
+  const goOn = () => {
+    if (upNext) openPlan(upNext);
+    else openPage((page ?? 0) + 1);
+  };
 
-  const recordDisabled = busy;
-  const gradeDisabled = grading;
+  const shown = page === null ? undefined : pages[page];
+  const { surahs } = getIndex();
+  const title = shown
+    ? [...new Set(shown.ayahs.map((ayah) => ayah.surah))]
+        .map((n) => (language === 'ar' ? surahs[n - 1].name : surahs[n - 1].englishName))
+        .join(' · ')
+    : t('recite.title');
+  const isTarget = (surah: number, ayah: number) => {
+    const global = globalAyahNumber({ surah, ayah });
+    return range !== null && global >= range.from && global <= range.to;
+  };
+  const isRtl = language === 'ar';
+  const locked = busy || listening || page === null;
+  // Live following turns the pages; with Groq the reader does.
+  const canTurn = page !== null && !busy && !(listening && engine === 'live');
+
+  let status: string;
+  if (phase === 'loading') {
+    status =
+      progress > 0 && progress < 1
+        ? t('recite.downloading', { percent: Math.round(progress * 100) })
+        : t('recite.preparing');
+  } else if (phase === 'idle') {
+    status =
+      startAt === null
+        ? t('recite.start')
+        : t('recite.startFrom', { n: ayahRefOfGlobal(startAt).ayah });
+  } else {
+    status = t(STATUS_KEYS[phase]);
+  }
 
   return (
-    <IslamicScreen>
+    <IslamicScreen pattern={false}>
       <SafeAreaView edges={['top', 'bottom']} style={styles.safe}>
         <ScreenHeader
-          title={t('recite.title')}
+          title={title}
+          subtitle={shown ? t('recite.pageInfo', { page: shown.page, juz: shown.juz }) : undefined}
           backTestID="recite-back"
+          plain
           right={
             <HeaderButton
-              icon="settings-outline"
-              label={t('recite.groqKeyTitle')}
-              onPress={() => setKeyModalVisible(true)}
+              icon="options-outline"
+              label={t('mushaf.readingOptions')}
+              onPress={() => setOptionsOpen(true)}
               testID="recite-settings"
             />
           }
         />
 
-        <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
-          <View
-            style={[
-              styles.betaBanner,
-              {
-                backgroundColor: isDark ? '#3A2F12' : Brand.goldSoft,
-                borderColor: isDark ? Brand.goldDark : Brand.gold,
-              },
-            ]}>
-            <Ionicons
-              name="information-circle-outline"
-              size={16}
-              color={isDark ? '#F0D98A' : Brand.goldDark}
+        <ScrollView
+          ref={scroll}
+          style={styles.scroll}
+          contentContainerStyle={styles.content}
+          keyboardShouldPersistTaps="handled">
+          {evaluation ? (
+            <EvaluationCard
+              key={`${evaluation.surah}:${evaluation.fromAyah}-${evaluation.toAyah}:${evaluation.seed}`}
+              result={evaluation}
+              onDone={() => {
+                // Keep the card, but make sure a reload cannot save it twice.
+                setPastedResult(evaluation);
+                router.setParams({ result: undefined });
+              }}
             />
-            <ThemedText type="small" style={{ color: isDark ? '#F0D98A' : Brand.goldDark, flex: 1 }}>
-              {t('recite.beta')}
-            </ThemedText>
+          ) : null}
+
+          {done ? (
+            <>
+              <ResultCard
+                reading={reading}
+                words={words}
+                save={save}
+                forPlan={source === 'plan'}
+                nextLabel={t(upNext ? 'recite.continuePlan' : 'recite.nextPage')}
+                onNext={goOn}
+                onListen={listenTo}
+                onPlayRecording={recordingUrl ? playRecording : null}
+                playing={playing}
+              />
+              <SendToTeacherCard spans={spans} recording={recording} />
+            </>
+          ) : null}
+
+          <View style={styles.nav}>
+            <NavButton
+              icon={isRtl ? 'chevron-forward' : 'chevron-back'}
+              label={t('recite.previousPage')}
+              disabled={!canTurn || page <= 1}
+              onPress={() => turnPage(-1)}
+              testID="recite-prev-page"
+            />
+            <View style={styles.sources}>
+              {plan ? (
+                <SourceChip
+                  label={`${t(plan.kind === 'lesson' ? 'recite.lesson' : 'recite.review')}: ${rangeLabel(plan, language)}`}
+                  selected={source === 'plan'}
+                  disabled={locked}
+                  onPress={() => openPlan(plan)}
+                  testID="recite-source-plan"
+                />
+              ) : null}
+              <SourceChip
+                label={t('recite.wholePage')}
+                selected={source === 'page'}
+                disabled={locked}
+                onPress={() => openPage(page ?? 1)}
+                testID="recite-source-page"
+              />
+            </View>
+            <NavButton
+              icon={isRtl ? 'chevron-back' : 'chevron-forward'}
+              label={t('recite.nextPage')}
+              disabled={!canTurn || page >= LAST_PAGE}
+              onPress={() => turnPage(1)}
+              testID="recite-next-page"
+            />
           </View>
 
-          {/* The stream itself */}
-          {surah ? (
-            <View style={[styles.card, { backgroundColor: theme.backgroundElement }]}>
-              <ThemedText style={styles.stepperLabel} themeColor="textSecondary">
-                {t('recite.streamTitle')} — {surah.englishName}
-              </ThemedText>
-              <MushafText
-                surah={surah}
-                fromAyah={fromAyah}
-                toAyah={toAyah}
-                layout="flow"
-                textColor={mushafTextColor}
-                parchment={mushafParchment}
-                fontScale={fontScale}
-                currentAyah={selectedAyah}
-                hiddenAyahs={hiddenAyahs}
-                onAyahTap={(ayahNumber) => {
-                  setSelectedAyah(ayahNumber);
-                  if (hiddenAyahs?.has(ayahNumber)) {
-                    setRevealedSet((previous) => new Set(previous).add(ayahNumber));
-                  }
-                }}
-                testIDPrefix="recite-ayah"
-              />
-              <View style={styles.selectRow}>
-                {windowAyahs.map((ayah) => (
-                  <Pressable
-                    key={ayah.number}
-                    onPress={() => setSelectedAyah(ayah.number)}
-                    style={[
-                      styles.ayahSelectChip,
-                      {
-                        borderColor: selectedAyah === ayah.number ? Brand.emerald : theme.backgroundSelected,
-                        backgroundColor: selectedAyah === ayah.number ? Brand.emerald : graded[ayah.number] ? Brand.goldSoft : 'transparent',
-                      },
-                    ]}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: selectedAyah === ayah.number }}
-                    testID={`recite-select-${ayah.number}`}>
-                    <ThemedText
-                      type="smallBold"
-                      style={{ color: selectedAyah === ayah.number ? '#fff' : graded[ayah.number] ? Brand.goldDark : theme.text }}>
-                      {ayah.number}
-                      {graded[ayah.number] ? ' ✓' : ''}
-                    </ThemedText>
-                  </Pressable>
-                ))}
-              </View>
-            </View>
+          {shown ? (
+            <RecitePage
+              page={shown}
+              reading={reading}
+              currentKey={currentKey}
+              isTarget={isTarget}
+              selected={selected ? `${selected.surah}:${selected.ayah}` : null}
+              hideText={hideText && !done}
+              peeked={peeked}
+              onAyahPress={selectAyah}
+              onWordPress={(key) => {
+                const { surah, ayah } = ayahOfKey(key);
+                selectAyah(surah, ayah);
+              }}
+            />
           ) : (
-            <ThemedText themeColor="textSecondary">{t('common.loading')}</ThemedText>
+            <ActivityIndicator color={theme.accent} style={styles.loading} />
           )}
 
-          {/* Record button below the text */}
-          <View style={[styles.card, styles.recorderCard, { backgroundColor: theme.backgroundElement }]}>
+          {reading.marks.size > 0 ? (
+            <View style={styles.legend}>
+              {LEGEND.map(({ labelKey, mark }) => (
+                <Text
+                  key={labelKey}
+                  style={[styles.legendItem, { color: theme.text }, markStyle(mark, palette)]}>
+                  {t(labelKey)}
+                </Text>
+              ))}
+            </View>
+          ) : null}
+
+          {locked ? null : <PasteEvaluation onResult={setPastedResult} />}
+        </ScrollView>
+
+        <View
+          style={[
+            styles.dock,
+            { backgroundColor: theme.backgroundElement, borderTopColor: theme.border },
+          ]}>
+          {error ? (
+            <Text
+              accessibilityRole="alert"
+              testID="recite-error"
+              style={[styles.error, { color: palette.mistake }]}>
+              {t(error)}
+            </Text>
+          ) : null}
+          {selected && !locked ? (
+            <View style={styles.ayahActions}>
+              <DockButton
+                icon="volume-medium-outline"
+                label={`${t('mushaf.listen')} ${selected.surah}:${selected.ayah}`}
+                onPress={() => listenTo(selected.surah, selected.ayah)}
+                testID="recite-listen-ayah"
+              />
+              <DockButton
+                icon="flag-outline"
+                label={t('recite.startHere')}
+                onPress={startFromSelected}
+                testID="recite-start-here"
+              />
+            </View>
+          ) : null}
+          <View style={styles.micArea}>
+            {listening ? (
+              <View
+                style={[
+                  styles.level,
+                  { backgroundColor: palette.mistake, transform: [{ scale: 1 + level * 0.4 }] },
+                ]}
+              />
+            ) : null}
             <Pressable
-              onPress={onRecordPress}
-              disabled={recordDisabled}
+              onPress={onMicPress}
+              disabled={busy || !range}
               accessibilityRole="button"
-              accessibilityLabel={isRecording ? t('recite.recording') : t('recite.record')}
-              accessibilityState={{ disabled: recordDisabled, busy }}
+              accessibilityLabel={status}
+              aria-busy={busy}
               testID="recite-record"
-              style={[styles.recordButton, isRecording && styles.recordButtonActive, { opacity: recordDisabled && !isRecording ? 0.45 : 1 }]}>
-              {phase === 'transcribing' ? (
-                <ActivityIndicator color="#ffffff" size="large" />
+              style={({ pressed }) => [
+                styles.mic,
+                { backgroundColor: listening ? palette.mistake : theme.accent },
+                (pressed || busy) && styles.pressed,
+              ]}>
+              {busy ? (
+                <ActivityIndicator color={theme.backgroundElement} />
               ) : (
-                <Ionicons name={isRecording ? 'stop' : 'mic'} size={38} color="#ffffff" />
+                <Ionicons
+                  name={listening ? 'stop' : 'mic'}
+                  size={30}
+                  color={theme.backgroundElement}
+                />
               )}
             </Pressable>
-            <ThemedText type="smallBold" style={styles.recordHint}>
-              {phase === 'starting'
-                ? t('recite.preparing')
-                : phase === 'transcribing'
-                  ? t('recite.transcribing')
-                  : isRecording
-                    ? t('recite.recording')
-                    : t('recite.record')}
-            </ThemedText>
-            {isRecording ? (
-              <ThemedText type="small" themeColor="textSecondary">
-                {formatDuration(recorderState.durationMillis)}
-              </ThemedText>
-            ) : null}
-            <View style={styles.quotaRow}>
-              <Pressable
-                onPress={() => setKeyModalVisible(true)}
-                accessibilityRole="button"
-                accessibilityLabel={t('recite.groqKeyTitle')}
-                testID="recite-key"
-                style={styles.keyButton}>
-                <Ionicons name={groqKey ? 'key' : 'key-outline'} size={14} color={theme.textSecondary} />
-                <ThemedText type="small" themeColor="textSecondary">
-                  {groqKey ? t('recite.groqKeySaved') : t('recite.groqKey')}
-                </ThemedText>
-              </Pressable>
-              <ThemedText type="small" themeColor="textSecondary">
-                {t('recite.quota', { used: checksToday, limit: DAILY_ASR_QUOTA })} ·{' '}
-                {t('recite.liveNote')}
-              </ThemedText>
-            </View>
-            {quotaReached ? (
-              <ThemedText type="small" style={{ color: isDark ? '#F0D98A' : Brand.goldDark }}>
-                {t('recite.quotaReached')}
-              </ThemedText>
-            ) : null}
           </View>
-
-          {error ? (
-            <View style={[styles.errorCard, { backgroundColor: isDark ? '#3A1D1A' : '#FDECEA' }]}>
-              <Ionicons name="alert-circle" size={18} color="#B3261E" />
-              <ThemedText type="small" style={{ color: isDark ? '#FFB4AB' : '#B3261E', flex: 1 }}>
-                {error}
-              </ThemedText>
+          <ThemedText type="smallBold" style={styles.dockText} testID="recite-status">
+            {status}
+          </ThemedText>
+          {phase === 'loading' ? (
+            <View style={[styles.progress, { backgroundColor: theme.backgroundSelected }]}>
+              <View
+                style={[
+                  styles.progressBar,
+                  { backgroundColor: theme.accent, width: `${Math.round(progress * 100)}%` },
+                ]}
+              />
             </View>
           ) : null}
-
-          {/* Word check result */}
-          {result ? (
-            <View style={[styles.card, { backgroundColor: theme.backgroundElement }]}>
-              <ThemedText style={styles.stepperLabel} themeColor="textSecondary">
-                {t('recite.wordCheck')}
-              </ThemedText>
-              <View style={styles.scoreRow}>
-                <View>
-                  <ThemedText style={[styles.scoreValue, { color: isDark ? '#3DD9A8' : Brand.emerald }]}>
-                    {Math.round(result.score * 100)}%
-                  </ThemedText>
-                  <ThemedText type="small" themeColor="textSecondary">
-                    {t('recite.wordMatch')}
-                  </ThemedText>
-                </View>
-                <View style={styles.scoreRight}>
-                  <ThemedText style={[styles.scoreValue, { color: isDark ? '#E2C15A' : Brand.goldDark }]}>
-                    {Math.round(result.coverage * 100)}%
-                  </ThemedText>
-                  <ThemedText type="small" themeColor="textSecondary">
-                    {t('recite.coverage')}
-                  </ThemedText>
-                </View>
-              </View>
-              <View style={styles.perAyahRow}>
-                {perAyah.map((entry) => (
-                  <ThemedText key={entry.ayah} type="small" themeColor="textSecondary">
-                    {entry.ayah}: {entry.errorCount === 0 ? '✓' : `${entry.errorCount}✗`}
-                  </ThemedText>
-                ))}
-              </View>
-              <View style={[styles.heardPanel, { backgroundColor: theme.background }]}>
-                <ThemedText style={styles.stepperLabel} themeColor="textSecondary">
-                  {t('recite.weHeard')}
-                </ThemedText>
-                <ThemedText style={styles.heardText}>{transcript || '—'}</ThemedText>
-              </View>
-              <Pressable
-                onPress={playReciter}
-                accessibilityRole="button"
-                accessibilityLabel={t('mushaf.replay')}
-                style={[styles.secondaryButton, { borderColor: theme.backgroundSelected }]}>
-                <Ionicons name="volume-high-outline" size={18} color={theme.text} />
-                <ThemedText type="smallBold">{t('mushaf.replay')}</ThemedText>
-              </Pressable>
-            </View>
+          {engine === 'live' && !modelReady && !listening ? (
+            <ThemedText type="small" themeColor="textSecondary" style={styles.dockText}>
+              {t('recite.firstTime')}
+            </ThemedText>
           ) : null}
-
-          {/* Self-grade for the selected ayah */}
-          <View style={[styles.card, { backgroundColor: theme.backgroundElement }]}>
-            <ThemedText style={styles.stepperLabel} themeColor="textSecondary">
-              {t('recite.selfGrade')} — {t('common.ayah')} {selectedAyah}
-            </ThemedText>
-            <ThemedText type="small" themeColor="textSecondary">
-              {t('recite.selfGradeHint')}
-            </ThemedText>
-            <View style={styles.gradeRow}>
-              {GRADES.map((grade) => {
-                const selected = graded[selectedAyah] === grade.rating;
-                return (
-                  <Pressable
-                    key={grade.rating}
-                    onPress={() => void gradeSelected(grade.rating)}
-                    disabled={gradeDisabled}
-                    accessibilityRole="button"
-                    accessibilityLabel={`${t('common.ayah')} ${selectedAyah}: ${grade.label}`}
-                    accessibilityState={{ disabled: gradeDisabled, selected }}
-                    testID={grade.testID}
-                    style={[
-                      styles.gradeButton,
-                      {
-                        borderColor: grade.color,
-                        backgroundColor: selected ? grade.color : 'transparent',
-                        opacity: gradeDisabled && !selected ? 0.5 : 1,
-                      },
-                    ]}>
-                    <ThemedText type="smallBold" style={{ color: selected ? '#ffffff' : grade.color }}>
-                      {grade.label}
-                    </ThemedText>
-                  </Pressable>
-                );
-              })}
-            </View>
-            {notice ? (
-              <ThemedText type="small" style={{ color: Brand.emerald }}>
-                {notice}
-              </ThemedText>
-            ) : null}
-            {feedback ? (
-              <ThemedText type="small" style={{ color: Brand.teal }}>
-                {feedback}
-              </ThemedText>
-            ) : null}
-          </View>
-
-          {/* Shared grading */}
-          <View style={[styles.card, { backgroundColor: theme.backgroundElement }]}>
-            <ThemedText style={styles.stepperLabel} themeColor="textSecondary">
-              {t('recite.requestGrade')}
-            </ThemedText>
-            <ThemedText type="small" themeColor="textSecondary">
-              {t('recite.requestGradeHint')}
-            </ThemedText>
-            <View style={styles.shareRow}>
-              <Pressable
-                onPress={() => void requestGradingWhatsApp()}
-                style={[styles.secondaryButton, { borderColor: theme.backgroundSelected, flex: 1 }]}
-                accessibilityRole="button"
-                accessibilityLabel={t('recite.requestGradeBtn')}
-                testID="recite-request-grade">
-                <Ionicons name="logo-whatsapp" size={16} color={Brand.emerald} />
-                <ThemedText type="smallBold">{t('recite.requestGradeBtn')}</ThemedText>
-              </Pressable>
-              <Pressable
-                onPress={() => setPasteOpen(true)}
-                style={[styles.secondaryButton, { borderColor: theme.backgroundSelected, flex: 1 }]}
-                accessibilityRole="button"
-                accessibilityLabel={t('recite.pasteResult')}
-                testID="recite-paste-result">
-                <Ionicons name="clipboard-outline" size={16} color={Brand.teal} />
-                <ThemedText type="smallBold">{t('recite.pasteResult')}</ThemedText>
-              </Pressable>
-            </View>
-          </View>
-
-          <View style={styles.betaFooter}>
-            <ThemedText type="smallBold" themeColor="textSecondary" style={styles.betaFooterTitle}>
-              {t('recite.beta')}
-            </ThemedText>
-            <ThemedText type="small" themeColor="textSecondary" style={styles.betaFooterText}>
-              {t('recite.betaFooter')}
-            </ThemedText>
-          </View>
-        </ScrollView>
+        </View>
       </SafeAreaView>
 
-      {/* Settings panel: stream controls + Groq key */}
-      <Modal visible={keyModalVisible} transparent animationType="fade" onRequestClose={() => setKeyModalVisible(false)}>
-        <KeyboardAvoidingView style={styles.modalRoot} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <View style={styles.modalBackdrop}>
-            <View style={[styles.modalCard, { backgroundColor: theme.background }]}>
-              <ThemedText type="subtitle" style={styles.modalTitle}>
-                {t('common.settings')}
-              </ThemedText>
-
-              {/* Start ayah */}
-              <ThemedText style={styles.modalLabel} themeColor="textSecondary">
-                {t('recite.startAyah')}
-              </ThemedText>
-              <View style={styles.stepperControls}>
-                <Pressable
-                  onPress={() => setFromAyah((current) => Math.max(1, current - STREAM_WINDOW))}
-                  disabled={busy}
-                  accessibilityRole="button"
-                  accessibilityLabel="Previous block"
-                  style={[styles.stepButton, { borderColor: theme.backgroundSelected }]}>
-                  <Ionicons name="remove" size={16} color={theme.text} />
-                </Pressable>
-                <ThemedText style={styles.stepValue} testID="recite-start-value">
-                  {fromAyah}–{toAyah}
-                </ThemedText>
-                <Pressable
-                  onPress={() =>
-                    setFromAyah((current) =>
-                      Math.min(Math.max(1, (surah?.ayahCount ?? 1) - STREAM_WINDOW + 1), current + STREAM_WINDOW)
-                    )
-                  }
-                  disabled={busy}
-                  accessibilityRole="button"
-                  accessibilityLabel="Next block"
-                  style={[styles.stepButton, { borderColor: theme.backgroundSelected }]}>
-                  <Ionicons name="add" size={16} color={theme.text} />
-                </Pressable>
-              </View>
-
-              {/* Reveal mode */}
-              <ThemedText style={styles.modalLabel} themeColor="textSecondary">
-                {t('recite.streamTitle')}
-              </ThemedText>
-              <Pressable
-                onPress={() => {
-                  setRevealMode(!revealMode);
-                  setRevealedSet(new Set());
-                }}
-                style={[
-                  styles.modeChip,
-                  {
-                    borderColor: revealMode ? Brand.gold : theme.backgroundSelected,
-                    backgroundColor: revealMode ? Brand.goldSoft : 'transparent',
-                  },
-                ]}
-                accessibilityRole="button"
-                accessibilityState={{ selected: revealMode }}
-                testID="recite-reveal-mode">
-                <Ionicons
-                  name={revealMode ? 'eye-outline' : 'eye-off-outline'}
-                  size={14}
-                  color={revealMode ? Brand.goldDark : theme.text}
-                />
-                <ThemedText type="smallBold" style={{ color: revealMode ? Brand.goldDark : theme.text }}>
-                  {revealMode ? t('recite.revealMode') : t('recite.seeAll')}
-                </ThemedText>
-              </Pressable>
-              {revealMode ? (
-                <ThemedText type="small" themeColor="textSecondary">
-                  {t('recite.revealHint')}
-                </ThemedText>
-              ) : null}
-
-              {/* Playback speed */}
-              <ThemedText style={styles.modalLabel} themeColor="textSecondary">
-                {t('onboarding.speed')}
-              </ThemedText>
-              <View style={styles.optionRow}>
-                {PLAYBACK_RATES.map((rate) => (
-                  <Pressable
-                    key={rate}
-                    onPress={() => useSettings.getState().setPlaybackRate(rate)}
-                    style={[
-                      styles.speedChip,
-                      {
-                        borderColor: playbackRate === rate ? Brand.emerald : theme.backgroundSelected,
-                        backgroundColor: playbackRate === rate ? Brand.emeraldSoft : 'transparent',
-                      },
-                    ]}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: playbackRate === rate }}>
-                    <ThemedText
-                      type="smallBold"
-                      style={{ color: playbackRate === rate ? Brand.emeraldDark : theme.text }}>
-                      {rate}×
-                    </ThemedText>
-                  </Pressable>
-                ))}
-              </View>
-
-              {/* Groq key */}
-              <ThemedText type="smallBold" style={styles.modalLabel}>
-                {t('recite.groqKeyTitle')}
-              </ThemedText>
-              <ThemedText type="small" themeColor="textSecondary">
-                {t('recite.groqKeyBody')}
-              </ThemedText>
-              <TextInput
-                value={keyDraft}
-                onChangeText={setKeyDraft}
-                secureTextEntry
-                autoCapitalize="none"
-                autoCorrect={false}
-                placeholder="gsk_..."
-                placeholderTextColor={theme.textSecondary}
-                accessibilityLabel={t('recite.groqKeyTitle')}
-                testID="recite-groq-input"
-                style={[styles.keyInput, { backgroundColor: theme.backgroundElement, color: theme.text, borderColor: theme.backgroundSelected }]}
-              />
-              <View style={styles.modalActions}>
-                {groqKey ? (
-                  <Pressable
-                    onPress={() => {
-                      setGroqKey('');
-                      setKeyDraft('');
-                      setKeyModalVisible(false);
-                    }}
-                    accessibilityRole="button"
-                    accessibilityLabel={t('common.remove')}
-                    testID="recite-groq-remove"
-                    style={styles.modalTextButton}>
-                    <ThemedText type="smallBold" style={{ color: '#B3261E' }}>
-                      {t('common.remove')}
-                    </ThemedText>
-                  </Pressable>
-                ) : null}
-                <View style={styles.modalSpacer} />
-                <Pressable
-                  onPress={() => setKeyModalVisible(false)}
-                  accessibilityRole="button"
-                  accessibilityLabel={t('common.cancel')}
-                  style={styles.modalTextButton}>
-                  <ThemedText type="smallBold" themeColor="textSecondary">
-                    {t('common.cancel')}
-                  </ThemedText>
-                </Pressable>
-                <Pressable
-                  onPress={() => {
-                    setGroqKey(keyDraft);
-                    setKeyModalVisible(false);
-                  }}
-                  accessibilityRole="button"
-                  accessibilityLabel={t('common.save')}
-                  testID="recite-groq-save"
-                  style={styles.modalSaveButton}>
-                  <ThemedText type="smallBold" style={{ color: '#ffffff' }}>
-                    {t('common.save')}
-                  </ThemedText>
-                </Pressable>
-              </View>
-            </View>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
-
-      {/* Paste grading result modal */}
-      <Modal visible={pasteOpen} transparent animationType="fade" onRequestClose={() => setPasteOpen(false)}>
-        <KeyboardAvoidingView style={styles.modalRoot} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <View style={styles.modalBackdrop}>
-            <View style={[styles.modalCard, { backgroundColor: theme.background }]}>
-              <ThemedText type="subtitle" style={styles.modalTitle}>
-                {t('recite.pasteResult')}
-              </ThemedText>
-              <TextInput
-                value={pasteText}
-                onChangeText={setPasteText}
-                autoCapitalize="none"
-                autoCorrect={false}
-                multiline
-                placeholder={t('recite.pasteResultPlaceholder')}
-                placeholderTextColor={theme.textSecondary}
-                style={[styles.keyInput, { backgroundColor: theme.backgroundElement, color: theme.text, borderColor: theme.backgroundSelected, minHeight: 80, textAlignVertical: 'top' }]}
-                testID="recite-paste-input"
-              />
-              <View style={styles.modalActions}>
-                <View style={styles.modalSpacer} />
-                <Pressable
-                  onPress={() => setPasteOpen(false)}
-                  accessibilityRole="button"
-                  accessibilityLabel={t('common.cancel')}
-                  style={styles.modalTextButton}>
-                  <ThemedText type="smallBold" themeColor="textSecondary">
-                    {t('common.cancel')}
-                  </ThemedText>
-                </Pressable>
-                <Pressable
-                  onPress={() => void applyPastedResult()}
-                  accessibilityRole="button"
-                  accessibilityLabel={t('recite.applyResult')}
-                  testID="recite-apply-result"
-                  style={styles.modalSaveButton}>
-                  <ThemedText type="smallBold" style={{ color: '#ffffff' }}>
-                    {t('recite.applyResult')}
-                  </ThemedText>
-                </Pressable>
-              </View>
-            </View>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
+      <OptionsSheet
+        visible={optionsOpen}
+        onClose={() => setOptionsOpen(false)}
+        page={page ?? 1}
+        onPage={openPage}
+        engine={engine}
+        locked={locked}
+      />
     </IslamicScreen>
   );
 }
 
+type IconName = React.ComponentProps<typeof Ionicons>['name'];
+
+function NavButton({
+  icon,
+  label,
+  disabled,
+  onPress,
+  testID,
+}: {
+  icon: IconName;
+  label: string;
+  disabled: boolean;
+  onPress: () => void;
+  testID: string;
+}) {
+  const theme = useTheme();
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={disabled}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      testID={testID}
+      style={({ pressed }) => [styles.navButton, (pressed || disabled) && styles.faded]}>
+      <Ionicons name={icon} size={24} color={theme.text} />
+    </Pressable>
+  );
+}
+
+function SourceChip({
+  label,
+  selected,
+  disabled,
+  onPress,
+  testID,
+}: {
+  label: string;
+  selected: boolean;
+  disabled: boolean;
+  onPress: () => void;
+  testID: string;
+}) {
+  const theme = useTheme();
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={disabled}
+      accessibilityRole="button"
+      aria-pressed={selected}
+      testID={testID}
+      style={[
+        styles.chip,
+        { borderColor: selected ? theme.accent : theme.border },
+        selected && { backgroundColor: theme.backgroundSelected },
+      ]}>
+      <Text
+        numberOfLines={1}
+        style={[styles.chipText, { color: theme.text }, selected && styles.bold]}>
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
+
+function DockButton({
+  icon,
+  label,
+  onPress,
+  testID,
+}: {
+  icon: IconName;
+  label: string;
+  onPress: () => void;
+  testID: string;
+}) {
+  const theme = useTheme();
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      testID={testID}
+      style={({ pressed }) => [
+        styles.dockButton,
+        { borderColor: theme.border },
+        pressed && styles.pressed,
+      ]}>
+      <Ionicons name={icon} size={18} color={theme.text} />
+      <Text style={[styles.chipText, styles.bold, { color: theme.text }]}>{label}</Text>
+    </Pressable>
+  );
+}
+
 const styles = StyleSheet.create({
-  root: { flex: 1 },
   safe: { flex: 1 },
-  scroll: { padding: Spacing.three, paddingBottom: Spacing.six, gap: Spacing.three },
-  betaBanner: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two, borderRadius: 12, borderWidth: 1, paddingHorizontal: Spacing.three, paddingVertical: Spacing.two },
-  card: { borderRadius: 16, padding: Spacing.three, gap: Spacing.two },
-  streamControls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.two },
-  stepperGroup: { gap: Spacing.one },
-  stepperLabel: { fontSize: 11, fontWeight: 700, letterSpacing: 1 },
-  stepperControls: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
-  stepButton: { width: 32, height: 32, borderRadius: 16, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
-  stepValue: { fontSize: 16, fontWeight: 700, minWidth: 60, textAlign: 'center' },
-  modeChip: { flexDirection: 'row', alignItems: 'center', gap: Spacing.one, borderWidth: 1, borderRadius: 999, paddingHorizontal: Spacing.three, paddingVertical: Spacing.one },
-  selectRow: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.two, marginTop: Spacing.two },
-  ayahSelectChip: { minWidth: 44, alignItems: 'center', borderWidth: 1, borderRadius: 999, paddingHorizontal: Spacing.three, paddingVertical: Spacing.one },
-  recorderCard: { alignItems: 'center' },
-  recordButton: { width: 92, height: 92, borderRadius: 46, backgroundColor: Brand.emerald, alignItems: 'center', justifyContent: 'center' },
-  recordButtonActive: { backgroundColor: '#B3261E' },
-  recordHint: { textAlign: 'center' },
-  quotaRow: { width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.two },
-  keyButton: { flexDirection: 'row', alignItems: 'center', gap: Spacing.one, paddingVertical: Spacing.one },
-  errorCard: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two, borderRadius: 12, padding: Spacing.three },
-  scoreRow: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between' },
-  scoreRight: { alignItems: 'flex-end' },
-  scoreValue: { fontSize: 36, fontWeight: 800, lineHeight: 40 },
-  perAyahRow: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.three },
-  heardPanel: { borderRadius: 12, padding: Spacing.three, gap: Spacing.one },
-  heardText: { fontFamily: 'Amiri', fontSize: 18, lineHeight: 30, textAlign: 'right', writingDirection: 'rtl' },
-  secondaryButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: Spacing.two, borderWidth: 1, borderRadius: 12, paddingVertical: Spacing.two, paddingHorizontal: Spacing.three },
-  gradeRow: { flexDirection: 'row', gap: Spacing.two },
-  gradeButton: { flex: 1, alignItems: 'center', borderWidth: 1, borderRadius: 10, paddingVertical: Spacing.two },
-  shareRow: { flexDirection: 'row', gap: Spacing.two },
-  betaFooter: { gap: Spacing.one, paddingHorizontal: Spacing.two },
-  betaFooterTitle: { textAlign: 'center' },
-  betaFooterText: { textAlign: 'center', fontSize: 11, lineHeight: 16 },
-  modalRoot: { flex: 1 },
-  modalBackdrop: { flex: 1, backgroundColor: 'rgba(0, 0, 0, 0.55)', justifyContent: 'center', padding: Spacing.four },
-  modalCard: { borderRadius: 18, padding: Spacing.four, gap: Spacing.three },
-  modalTitle: { fontSize: 24, lineHeight: 30 },
-  modalLabel: { fontSize: 11, fontWeight: 700, letterSpacing: 1, marginTop: Spacing.two },
-  optionRow: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.two },
-  speedChip: {
+  scroll: { flex: 1 },
+  content: {
+    width: '100%',
+    maxWidth: 720,
+    alignSelf: 'center',
+    padding: Spacing.three,
+    paddingBottom: Spacing.five,
+    gap: Spacing.three,
+  },
+  loading: { marginVertical: Spacing.six },
+  nav: { flexDirection: 'row', alignItems: 'center', gap: Spacing.one },
+  navButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  sources: {
+    flex: 1,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: Spacing.two,
+  },
+  chip: {
+    maxWidth: '100%',
+    minHeight: 36,
+    justifyContent: 'center',
     borderWidth: 1,
     borderRadius: 999,
     paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.one,
   },
-  keyInput: { borderWidth: 1, borderRadius: 10, paddingHorizontal: Spacing.three, paddingVertical: Spacing.two, fontSize: 15 },
-  modalActions: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
-  modalSpacer: { flex: 1 },
-  modalTextButton: { paddingVertical: Spacing.two, paddingHorizontal: Spacing.two },
-  modalSaveButton: { backgroundColor: Brand.emerald, borderRadius: 10, paddingVertical: Spacing.two, paddingHorizontal: Spacing.four },
+  chipText: { fontSize: 14, lineHeight: 20 },
+  bold: { fontWeight: 700 },
+  legend: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: Spacing.three },
+  legendItem: { fontSize: 13, lineHeight: 22 },
+  dock: {
+    alignItems: 'center',
+    gap: Spacing.two,
+    borderTopWidth: 1,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.two,
+  },
+  dockText: { textAlign: 'center' },
+  error: { fontSize: 14, lineHeight: 20, textAlign: 'center' },
+  ayahActions: { flexDirection: 'row', gap: Spacing.two },
+  dockButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+    minHeight: 44,
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: Spacing.three,
+  },
+  micArea: { width: 72, height: 72, alignItems: 'center', justifyContent: 'center' },
+  level: { ...StyleSheet.absoluteFill, borderRadius: 36, opacity: 0.2 },
+  mic: { width: 60, height: 60, borderRadius: 30, alignItems: 'center', justifyContent: 'center' },
+  progress: { width: '100%', maxWidth: 320, height: 6, borderRadius: 3, overflow: 'hidden' },
+  progressBar: { height: 6, borderRadius: 3 },
+  pressed: { opacity: 0.7 },
+  faded: { opacity: 0.35 },
 });

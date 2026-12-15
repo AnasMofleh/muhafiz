@@ -38,6 +38,8 @@ export interface QuranIndex {
   surahPrefix: number[];
   /** global ayah number of the first ayah of each juz (index 0 = juz 1) */
   juzStarts: number[];
+  /** global ayah number of the first ayah of each mushaf page (index 0 = page 1, 604 pages) */
+  pageStarts: number[];
 }
 
 export type AyahRef = { surah: number; ayah: number };

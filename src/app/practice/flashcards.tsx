@@ -1,12 +1,11 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { IslamicScreen, ScreenHeader } from '@/components/islamic/screen';
 import { ThemedText } from '@/components/themed-text';
-import { PracticeOptions } from '@/components/practice-options';
 import { Brand, Spacing } from '@/constants/theme';
 import { getSurah } from '@/data/quran';
 import type { SurahData } from '@/data/types';
@@ -22,7 +21,7 @@ import {
   type Rating,
 } from '@/lib/modes';
 import { useT } from '@/lib/i18n';
-import { loadSectionQueue, shuffle } from '@/lib/practice-queue';
+import { loadSessionCards, shuffle, useSessionRange } from '@/lib/practice-session';
 import { useAyahAudio } from '@/lib/use-ayah-audio';
 import { useSettings } from '@/store/settings';
 
@@ -37,10 +36,10 @@ export default function FlashcardsScreen() {
   const theme = useTheme();
   const isDark = useColorScheme() === 'dark';
   const router = useRouter();
-  const { session } = useLocalSearchParams<{ session?: string }>();
+  const range = useSessionRange();
   const fontScale = useSettings((state) => state.fontScale);
   const t = useT();
-  const { flashcardSection, flashcardSurah, flashcardJuz, flashcardRandom } = useSettings();
+  const { flashcardRandom, setFlashcardRandom } = useSettings();
   const { playAyah, playing } = useAyahAudio();
 
   const [cards, setCards] = useState<CardRow[]>([]);
@@ -50,27 +49,15 @@ export default function FlashcardsScreen() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [sessionXp, setSessionXp] = useState(0);
   const [cardsDone, setCardsDone] = useState(0);
   const [finished, setFinished] = useState(false);
   const [newBadges, setNewBadges] = useState<string[]>([]);
-
-  // The ?session=today param (from the Today screen) only sets the INITIAL
-  // section — later chip selections always win. This fixes the bug where
-  // switching sections appeared to do nothing.
-  const [initialSessionApplied, setInitialSessionApplied] = useState(false);
-  useEffect(() => {
-    if (session === 'today' && !initialSessionApplied) {
-      useSettings.getState().setFlashcardSection('today');
-      setInitialSessionApplied(true);
-    }
-  }, [session, initialSessionApplied]);
 
   useEffect(() => {
     let active = true;
     (async () => {
       try {
-        let loaded = await loadSectionQueue(flashcardSection, flashcardSurah, flashcardJuz);
+        let loaded = await loadSessionCards(range);
         if (flashcardRandom) {
           loaded = shuffle(loaded);
         }
@@ -78,7 +65,6 @@ export default function FlashcardsScreen() {
           setCards(loaded);
           setIndex(0);
           setRevealed(false);
-          setSessionXp(0);
           setCardsDone(0);
           setFinished(false);
           setError(null);
@@ -92,7 +78,7 @@ export default function FlashcardsScreen() {
     return () => {
       active = false;
     };
-  }, [flashcardSection, flashcardSurah, flashcardJuz, flashcardRandom]);
+  }, [range, flashcardRandom]);
 
   const card = cards[index] ?? null;
   const cardSurah = card?.surah ?? 0;
@@ -140,8 +126,6 @@ export default function FlashcardsScreen() {
         setCards((previous) =>
           previous.map((item) => (item.unitKey === result.card.unitKey ? result.card : item))
         );
-        const nextXp = sessionXp + result.xp;
-        setSessionXp(nextXp);
         const done = index + 1;
         setCardsDone(done);
         if (done >= cards.length) {
@@ -162,13 +146,12 @@ export default function FlashcardsScreen() {
         setBusy(false);
       }
     },
-    [busy, card, cards.length, index, sessionXp]
+    [busy, card, cards.length, index]
   );
 
   const restart = useCallback(() => {
     setIndex(0);
     setRevealed(false);
-    setSessionXp(0);
     setCardsDone(0);
     setFinished(false);
     setNewBadges([]);
@@ -245,7 +228,7 @@ export default function FlashcardsScreen() {
             </View>
             <ThemedText style={styles.summaryTitle}>Session complete</ThemedText>
             <ThemedText style={styles.summaryLine} themeColor="textSecondary">
-              {sessionSummary(cardsDone, sessionXp)}
+              {sessionSummary(cardsDone)}
             </ThemedText>
             {newBadges.length > 0 ? (
               <View style={[styles.badgeCard, { backgroundColor: theme.backgroundElement }]}>
@@ -310,15 +293,34 @@ export default function FlashcardsScreen() {
             </View>
           ) : null}
 
-          <PracticeOptions />
-
-          {cards.length === 0 && !loading ? (
-            <View style={[styles.emptyCard, { backgroundColor: theme.backgroundElement }]}>
-              <ThemedText style={styles.errorText} themeColor="textSecondary">
-                {t('flashcards.empty')}
+          <View style={styles.orderRow}>
+            <ThemedText style={styles.optionLabel} themeColor="textSecondary">
+              {t('flashcards.order')}
+            </ThemedText>
+            <Pressable
+              onPress={() => setFlashcardRandom(!flashcardRandom)}
+              style={[
+                styles.optionChip,
+                {
+                  borderColor: flashcardRandom ? Brand.gold : theme.backgroundSelected,
+                  backgroundColor: flashcardRandom ? Brand.goldSoft : 'transparent',
+                },
+              ]}
+              accessibilityRole="button"
+              accessibilityState={{ selected: flashcardRandom }}
+              testID="fc-random-toggle">
+              <Ionicons
+                name={flashcardRandom ? 'shuffle' : 'swap-vertical-outline'}
+                size={14}
+                color={flashcardRandom ? Brand.goldDark : theme.text}
+              />
+              <ThemedText
+                type="smallBold"
+                style={{ color: flashcardRandom ? Brand.goldDark : theme.text }}>
+                {flashcardRandom ? t('flashcards.orderRandom') : t('flashcards.orderSequential')}
               </ThemedText>
-            </View>
-          ) : null}
+            </Pressable>
+          </View>
 
           <Pressable
             onPress={() => {
@@ -466,9 +468,7 @@ const styles = StyleSheet.create({
     flexGrow: 1,
   },
   errorCard: { borderRadius: 12, padding: Spacing.three },
-  optionsCard: { borderRadius: 14, padding: Spacing.three, gap: Spacing.two, marginBottom: Spacing.three },
   optionLabel: { fontSize: 11, fontWeight: 700, letterSpacing: 1 },
-  optionRow: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.two },
   optionChip: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -478,17 +478,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.three,
     paddingVertical: Spacing.one,
   },
-  stepperRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
-  stepBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  randomRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  emptyCard: { borderRadius: 14, padding: Spacing.three, marginBottom: Spacing.three },
+  orderRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   errorText: { fontSize: 12 },
   card: {
     borderRadius: 22,

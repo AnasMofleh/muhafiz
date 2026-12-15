@@ -155,24 +155,35 @@ try {
 }
 console.log('   not-found state rendered');
 
-// 6. Practice mode picker
+// 6. Practice — a new session defaults to the plan + Hide & Recite
 await page.goto(`${BASE}practice`, { waitUntil: 'networkidle', timeout: 60000 });
+const isChecked = (id) =>
+  page.evaluate((testId) => document.querySelector(`[data-testid="${testId}"]`)?.getAttribute('aria-checked') === 'true', id);
+const textOf = (id) =>
+  page.evaluate((testId) => document.querySelector(`[data-testid="${testId}"]`)?.textContent ?? '', id);
 try {
-  await page.waitForSelector('[data-testid="practice-start-today"]', { timeout: 30000 });
-} catch {
+  await page.waitForSelector('[data-testid="practice-range"]', { timeout: 30000 });
+  if (!(await isChecked('practice-source-plan'))) throw new Error('plan is not the default source');
+  if (!(await isChecked('practice-mode-hide-ayah'))) throw new Error('Hide & Recite is not the default mode');
+  const lesson = await textOf('practice-range');
+  if (!lesson.includes('Al-Faatiha 1–5')) throw new Error(`unexpected plan position: ${lesson}`);
+} catch (e) {
+  errors.push('PRACTICE ASSERT: ' + e.message);
   await fail('practice');
 }
-console.log('   practice picker rendered');
+await page.screenshot({ path: path.join(OUT, '6-practice.png') });
+console.log('   practice setup rendered: plan + Hide & Recite by default');
 
-// 7. Recite screen — record button AND self-grade render without any ASR
+// 7. Recite screen — opens on the plan's mushaf page, ready to listen
 await page.goto(`${BASE}recite`, { waitUntil: 'networkidle', timeout: 60000 });
 try {
-  await page.waitForSelector('[data-testid="recite-record"]', { timeout: 30000 });
-  await page.waitForSelector('[data-testid="recite-grade-good"]', { timeout: 15000 });
+  await page.waitForSelector('[data-testid="recite-source-plan"]', { timeout: 30000 });
+  await page.waitForSelector('[data-testid^="recite-word-"]', { timeout: 15000 });
+  await page.waitForSelector('[data-testid="recite-record"]:not([disabled])', { timeout: 15000 });
 } catch {
   await fail('recite');
 }
-console.log('   recite + self-grade rendered (no ASR needed)');
+console.log("   recite rendered the plan's page");
 
 // 8. Social screen
 await page.goto(`${BASE}social`, { waitUntil: 'networkidle', timeout: 60000 });
@@ -275,105 +286,164 @@ try {
 }
 console.log('   flow + gold preset + pages mode applied');
 
-// 14. Flashcards section/order options — switching section must change the queue
-await page.goto(`${BASE}practice/flashcards?session=today`, { waitUntil: 'networkidle', timeout: 60000 });
+// 14. Train a chosen page, span of juz and span of surahs
+const openPractice = async () => {
+  await page.goto(`${BASE}practice`, { waitUntil: 'networkidle', timeout: 60000 });
+  await page.waitForSelector('[data-testid="practice-start"]', { timeout: 30000 });
+};
+const expectRange = async (expected) => {
+  const actual = await textOf('practice-range');
+  if (actual !== expected) throw new Error(`expected range "${expected}", got "${actual}"`);
+};
 try {
-  await page.waitForSelector('[data-testid="fc-section-surah"]', { timeout: 30000 });
-  await page.click('[data-testid="fc-section-surah"]');
-  await page.waitForSelector('[data-testid="fc-surah-value"]', { timeout: 15000 });
-  await page.waitForSelector('[data-testid="fc-random-toggle"]', { timeout: 15000 });
-  // The stepper must actually change the value (regression: session=today
-  // used to freeze the section).
-  const before = await page.evaluate(() => document.querySelector('[data-testid="fc-surah-value"]')?.textContent ?? '');
-  await page.click('[aria-label="Next surah"]');
+  await openPractice();
+  await page.click('[data-testid="practice-source-page"]');
+  await page.fill('[data-testid="practice-page"]', '604');
+  await expectRange('Al-Ikhlaas 1 – An-Naas 6 · 15 ayahs');
+
+  await page.click('[data-testid="practice-source-juz"]');
+  await page.fill('[data-testid="practice-from-juz"]', '29');
+  await page.fill('[data-testid="practice-to-juz"]', '30');
+  await expectRange('Al-Mulk 1 – An-Naas 6 · 995 ayahs');
+
+  await page.click('[data-testid="practice-source-surah"]');
+  await page.click('[data-testid="practice-from-surah"]');
+  await page.click('[data-testid="practice-from-surah-option-2"]');
+  await expectRange('Al-Baqara 1–286 · 286 ayahs');
+  await page.fill('[data-testid="practice-from-ayah"]', '255');
+  await page.fill('[data-testid="practice-to-ayah"]', '257');
+  await expectRange('Al-Baqara 255–257 · 3 ayahs');
+  await page.screenshot({ path: path.join(OUT, '14-practice-surah.png') });
+
+  // Flashcards must train exactly that span.
+  await page.click('[data-testid="practice-mode-flashcards"]');
+  await page.click('[data-testid="practice-start"]');
+  await page.waitForSelector('[data-testid="fc-random-toggle"]', { timeout: 30000 });
+  await page.waitForFunction(() => document.body.innerText.includes('Ayahs 255–257'), { timeout: 15000 });
+
+  // Self-graded training earns no XP (only voice recitation does).
+  await page.click('[data-testid="fc-reveal"]');
+  await page.click('[data-testid="fc-grade-4"]');
+  await page.waitForSelector('[data-testid="fc-done"]', { timeout: 15000 });
+  if (/XP/.test(await page.evaluate(() => document.body.innerText))) throw new Error('flashcards still promise XP');
+
+  // Back on the practice screen the next session starts from the defaults.
+  await page.click('[data-testid="fc-back"]');
   await page.waitForFunction(
-    (prev) => (document.querySelector('[data-testid="fc-surah-value"]')?.textContent ?? '') !== prev,
-    before,
-    { timeout: 10000 }
+    () => document.querySelector('[data-testid="practice-source-plan"]')?.getAttribute('aria-checked') === 'true',
+    { timeout: 15000 }
   );
-  const after = await page.evaluate(() => document.querySelector('[data-testid="fc-surah-value"]')?.textContent ?? '');
-  if (before === after) throw new Error('surah stepper did not change the value');
+  if (!(await isChecked('practice-mode-hide-ayah'))) throw new Error('mode was not reset for the new session');
 } catch (e) {
-  errors.push('FLASHCARDS ASSERT: ' + e.message);
-  await fail('flashcards-options');
+  errors.push('SESSION SETUP ASSERT: ' + e.message);
+  await fail('session-setup');
 }
-console.log('   flashcards section switching works (session=today no longer freezes it)');
+console.log('   page / juz / surah spans selectable, flashcards follow them, next session is new');
 
-// 14b. Quiz has the same section options
-await page.goto(`${BASE}practice/quiz`, { waitUntil: 'networkidle', timeout: 60000 });
+// 14b. Quiz asks only about the chosen span
+await page.goto(`${BASE}practice/quiz?from=262&to=270`, { waitUntil: 'networkidle', timeout: 60000 });
 try {
-  await page.waitForSelector('[data-testid="fc-section-surah"]', { timeout: 30000 });
-} catch {
-  await fail('quiz-options');
+  await page.waitForSelector('[data-testid="quiz-option-0"]', { timeout: 30000 });
+  const source = await page.evaluate(() => document.body.innerText.match(/\b(\d+):(\d+)\b/)?.slice(1).map(Number));
+  if (!source || source[0] !== 2 || source[1] < 255 || source[1] > 263) {
+    throw new Error(`question outside the chosen span: ${source}`);
+  }
+} catch (e) {
+  errors.push('QUIZ ASSERT: ' + e.message);
+  await fail('quiz-range');
 }
-console.log('   quiz section options rendered');
+console.log('   quiz stays inside the chosen span');
 
-// 15. Hide & Recite — everything after the current ayah fully hidden, no grading
-await page.goto(`${BASE}practice/hide-ayah`, { waitUntil: 'networkidle', timeout: 60000 });
-try {
-  await page.waitForSelector('[data-testid="hide-reveal"]', { timeout: 30000 });
-  // The hidden ayah's marker must be completely invisible (opacity 0).
-  const hiddenOpacity = await page.evaluate(() => {
-    const marker = document.querySelector('[data-testid="hide-ayah-2"]');
+// 15. Hide & Recite from the plan — everything after the current ayah fully
+// hidden, no grading; finishing the lesson moves the plan on
+const markerOpacity = (ayah) =>
+  page.evaluate((n) => {
+    const marker = document.querySelector(`[data-testid="hide-ayah-${n}"]`);
     return marker ? getComputedStyle(marker.parentElement ?? marker).opacity : 'no-marker';
-  });
-  if (hiddenOpacity === 'no-marker') throw new Error('hidden ayah marker missing');
-  if (hiddenOpacity !== '0') throw new Error(`hidden ayah not fully hidden (opacity ${hiddenOpacity})`);
+  }, ayah);
+try {
+  await openPractice();
+  await page.waitForSelector('[data-testid="practice-range"]', { timeout: 30000 });
+  await page.click('[data-testid="practice-start"]');
+  await page.waitForSelector('[data-testid="hide-reveal"]', { timeout: 30000 });
+  if ((await markerOpacity(2)) !== '0') throw new Error(`ayah 2 not fully hidden (${await markerOpacity(2)})`);
   const hasGrades = await page.evaluate(() => document.body.innerText.includes('Again') && document.body.innerText.includes('Easy'));
   if (hasGrades) throw new Error('grade buttons present in hide-ayah');
   // Reveal shows only the next ayah.
   await page.click('[data-testid="hide-reveal"]');
   await page.waitForTimeout(300);
-  const afterReveal = await page.evaluate(() => {
-    const marker3 = document.querySelector('[data-testid="hide-ayah-3"]');
-    return marker3 ? getComputedStyle(marker3.parentElement ?? marker3).opacity : 'no-marker';
-  });
-  if (afterReveal !== '0') throw new Error(`ayah 3 should still be hidden after one reveal (opacity ${afterReveal})`);
+  if ((await markerOpacity(2)) !== '1') throw new Error('ayah 2 not revealed');
+  if ((await markerOpacity(3)) !== '0') throw new Error('ayah 3 should still be hidden after one reveal');
+  await page.screenshot({ path: path.join(OUT, '15-hide-ayah.png') });
+
+  // Leaving halfway keeps the plan where it stopped.
+  await page.click('[data-testid="hide-back"]');
+  await page.waitForTimeout(800);
+  if (!(await textOf('practice-range')).includes('Al-Faatiha 1–5')) throw new Error('plan moved past an unfinished lesson');
+  if ((await page.evaluate(() => document.body.innerText)).includes('Done for today')) throw new Error('unfinished lesson counted as done');
+
+  // Reciting to the end completes it.
+  await page.click('[data-testid="practice-start"]');
+  for (let i = 0; i < 4; i += 1) {
+    await page.waitForSelector('[data-testid="hide-reveal"]', { timeout: 15000 });
+    await page.click('[data-testid="hide-reveal"]');
+    await page.waitForTimeout(150);
+  }
+  await page.click('[data-testid="hide-finish"], [data-testid="hide-next"]');
+  await page.waitForFunction(() => document.body.innerText.includes('Done for today'), { timeout: 15000 });
 } catch (e) {
   errors.push('HIDE-AYAH ASSERT: ' + e.message);
   await fail('hide-ayah');
 }
-console.log('   hide-ayah: everything after current hidden, one-at-a-time reveal, no grading');
+console.log('   hide-ayah: one-at-a-time reveal, no grading, plan resumes where it stopped');
 
-// 16. Scratch removed from the practice picker
-await page.goto(`${BASE}practice`, { waitUntil: 'networkidle', timeout: 60000 });
-try {
-  await page.waitForSelector('[data-testid="practice-start-today"]', { timeout: 30000 });
-  const scratchGone = (await page.evaluate(() => document.querySelectorAll('[data-testid="practice-mode-scratch"]').length)) === 0;
-  if (!scratchGone) throw new Error('scratch still in the picker');
-} catch (e) {
-  errors.push('SCRATCH ASSERT: ' + e.message);
-  await fail('scratch-removal');
-}
-console.log('   scratch removed');
-
-// 17. Recite stream + settings gear panel + shared grading round-trip
+// 17. Recite: turn the page, start from an ayah, options, and an evaluation
+// by someone else going out and back over WhatsApp links
 await page.goto(`${BASE}recite`, { waitUntil: 'networkidle', timeout: 60000 });
 try {
-  await page.waitForSelector('[data-testid="recite-ayah-1"]', { timeout: 30000 });
-  await page.waitForSelector('[data-testid="recite-request-grade"]', { timeout: 15000 });
-  // Stream controls live behind the gear.
+  await page.click('[data-testid="recite-source-page"]', { timeout: 30000 });
   await page.click('[data-testid="recite-settings"]');
-  await page.waitForSelector('[data-testid="recite-reveal-mode"]', { timeout: 15000 });
-  await page.waitForSelector('[data-testid="recite-start-value"]', { timeout: 15000 });
-  await page.keyboard.press('Escape');
+  await page.waitForSelector('[data-testid="recite-hide-text"]', { timeout: 15000 });
+  await page.waitForSelector('[data-testid="recite-engine-groq"]', { timeout: 15000 });
+  await page.click('[data-testid="recite-options-close"]');
+  await page.click('[data-testid="recite-next-page"]');
+  await page.click('[data-testid^="recite-ayah-"]', { timeout: 15000 });
+  await page.click('[data-testid="recite-start-here"]', { timeout: 15000 });
 } catch {
-  await fail('recite-stream');
+  await fail('recite-page');
 }
+await page.context().route('https://wa.me/**', (route) =>
+  route.fulfill({ contentType: 'text/html', body: 'WhatsApp' })
+);
 await page.goto(`${BASE}grade?p=GR:1:1-3:TEST22`, { waitUntil: 'networkidle', timeout: 60000 });
 try {
   await page.waitForSelector('[data-testid="grade-ayah-1-3"]', { timeout: 30000 });
   await page.click('[data-testid="grade-ayah-1-3"]');
   await page.click('[data-testid="grade-ayah-2-4"]');
   await page.click('[data-testid="grade-ayah-3-2"]');
-  await page.click('[data-testid="grade-build-result"]');
-  const result = await page.evaluate(() => document.body.innerText);
-  if (!result.includes('GRR:1:1-3:3,4,2')) throw new Error('result payload mismatch');
+  const [chat] = await Promise.all([
+    page.context().waitForEvent('page', { timeout: 15000 }),
+    page.click('[data-testid="grade-share-wa"]'),
+  ]);
+  const link = /recite\?result=GRR:\S+/.exec(decodeURIComponent(chat.url()))?.[0];
+  await chat.close();
+  if (link !== 'recite?result=GRR:1:1-3:3,4,2:TEST22') throw new Error(`result link mismatch: ${link}`);
+  await page.goto(`${BASE}${link}`, { waitUntil: 'networkidle', timeout: 60000 });
+  await page.click('[data-testid="recite-save-evaluation"]', { timeout: 30000 });
+  const saved = page.locator('[data-testid="recite-evaluation-saved"]');
+  await saved.waitFor({ timeout: 15000 });
+  if (!/\+[1-9]\d* XP/.test(await saved.innerText())) throw new Error('evaluation earned no XP');
+  // Opening the same link again must not count twice.
+  await page.goto(`${BASE}${link}`, { waitUntil: 'networkidle', timeout: 60000 });
+  await saved.waitFor({ timeout: 30000 });
+  if (await page.locator('[data-testid="recite-save-evaluation"]').count()) {
+    throw new Error('the same evaluation can be saved twice');
+  }
 } catch (e) {
-  errors.push('GRADING ASSERT: ' + e.message);
-  await fail('grading-roundtrip');
+  errors.push('EVALUATION ASSERT: ' + e.message);
+  await fail('evaluation-roundtrip');
 }
-console.log('   recite stream + grading request/result round-trip');
+console.log('   recite page + evaluation sent and returned');
 
 console.log('\nconsole/page errors:', errors.length === 0 ? 'none' : errors.join('\n  '));
 await browser.close();

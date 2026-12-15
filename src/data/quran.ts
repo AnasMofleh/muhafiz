@@ -22,6 +22,14 @@ export function globalAyahNumber(ref: AyahRef): number {
   return (index.surahPrefix[ref.surah - 1] ?? 0) + ref.ayah;
 }
 
+/** Inverse of globalAyahNumber, clamped to 1:1..114:6. */
+export function ayahRefOfGlobal(globalAyah: number): AyahRef {
+  const global = Math.min(index.ayahCount, Math.max(1, globalAyah));
+  let surah = 114;
+  while (surah > 1 && (index.surahPrefix[surah - 1] ?? 0) >= global) surah -= 1;
+  return { surah, ayah: global - (index.surahPrefix[surah - 1] ?? 0) };
+}
+
 /** Global ayah number of the first ayah of each juz (1..30). O(1). */
 export function juzStartGlobal(juz: number): number {
   return juz >= 1 && juz <= 30 ? index.juzStarts[juz - 1] : 0;

@@ -2,17 +2,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 
-import type { AlignedWord } from '@/lib/align';
-
 /** Personal daily cap for Groq Whisper requests. */
 export const DAILY_ASR_QUOTA = 20;
-
-export interface AsrLastResult {
-  surah: number;
-  ayah: number;
-  words: AlignedWord[];
-  score: number;
-}
 
 interface AsrState {
   /** Groq API key. Stored on-device only; never committed. */
@@ -21,7 +12,6 @@ interface AsrState {
   quotaUsedToday: number;
   /** Local date key (`YYYY-MM-DD`) for `quotaUsedToday`. */
   quotaDate: string;
-  lastResult: AsrLastResult | null;
 
   setGroqKey: (key: string) => void;
   /** True while today's personal Groq quota still has room. */
@@ -31,8 +21,6 @@ interface AsrState {
   /** Call after a successful Groq transcription. */
   recordCheck: () => void;
   resetQuota: () => void;
-  setLastResult: (result: AsrLastResult | null) => void;
-  clearLastResult: () => void;
 }
 
 /** Local calendar date (not UTC) so the cap resets at local midnight. */
@@ -49,7 +37,6 @@ export const useAsrStore = create<AsrState>()(
       groqKey: '',
       quotaUsedToday: 0,
       quotaDate: localDateKey(),
-      lastResult: null,
 
       setGroqKey: (key) => set({ groqKey: key.trim() }),
 
@@ -75,9 +62,6 @@ export const useAsrStore = create<AsrState>()(
         }),
 
       resetQuota: () => set({ quotaUsedToday: 0, quotaDate: localDateKey() }),
-
-      setLastResult: (result) => set({ lastResult: result }),
-      clearLastResult: () => set({ lastResult: null }),
     }),
     {
       name: 'muhafiz-asr',

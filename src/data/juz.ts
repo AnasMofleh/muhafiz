@@ -49,10 +49,39 @@ export function surahRange(surah: number): [number, number] {
   return [start, end];
 }
 
+/** Inclusive global-ayah range [start, end] of a mushaf page (1..604). */
+export function pageRange(page: number): [number, number] {
+  const { pageStarts, ayahCount } = getIndex();
+  return [pageStarts[page - 1] ?? 1, (pageStarts[page] ?? ayahCount + 1) - 1];
+}
+
+/** Mushaf page (1..604) containing a global ayah number. */
+export function pageOfGlobal(globalAyah: number): number {
+  const { pageStarts } = getIndex();
+  let page = pageStarts.length;
+  while (page > 1 && (pageStarts[page - 1] ?? 0) > globalAyah) page -= 1;
+  return page;
+}
+
 /** Juz (1..30) containing a global ayah number. */
 export function juzOfGlobal(globalAyah: number): number {
   for (let juz = 30; juz >= 1; juz -= 1) {
     if (globalAyah >= juzStartGlobal(juz)) return juz;
   }
   return 1;
+}
+
+/** Surah (1..114) containing a global ayah number. */
+export function surahOfGlobal(globalAyah: number): number {
+  // surahPrefix[i] = ayahs before surah i + 1, so surah i + 1 starts at surahPrefix[i] + 1.
+  const { surahPrefix } = getIndex();
+  let surah = 114;
+  while (surah > 1 && (surahPrefix[surah - 1] ?? 0) >= globalAyah) surah -= 1;
+  return surah;
+}
+
+/** Arabic surah name without the leading "سُورَةُ" (e.g. "البَقَرَةِ"). */
+export function surahShortNameAr(surah: number): string {
+  const name = getIndex().surahs[surah - 1]?.name ?? '';
+  return name.replace(/^سُورَةُ\s+/, '');
 }
